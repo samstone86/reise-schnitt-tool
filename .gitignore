@@ -1,0 +1,20 @@
+# Rust / Cargo
+/target
+Cargo.lock
+
+# Node / Vite / Frontend
+/node_modules
+/dist
+*.local
+
+# Tauri sidecar binaries (downloaded via script, not committed)
+/src-tauri/binaries/ffmpeg*
+/src-tauri/binaries/ffprobe*
+!/src-tauri/binaries/.gitkeep
+
+# Project caches & OS files
+.cutcache/
+cold_place_resolve_15s/
+.DS_Store
+Thumbs.db
+*.log

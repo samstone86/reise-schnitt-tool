@@ -1,0 +1,581 @@
+//! Atomic JSON persistence for project files and `.cutcache/` analysis data.
+
+use std::fs::{self, OpenOptions};
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::error::{CutError, Result};
+use crate::models::{AnalysisCacheKey, ClipAnalysis, ProjectFile, CURRENT_SCHEMA_VERSION};
+
+/// Filename of the project document inside a project directory.
+pub const PROJECT_FILE_NAME: &str = "project.json";
+
+/// Hidden cache directory inside a project directory.
+pub const CACHE_DIR_NAME: &str = ".cutcache";
+
+/// Subdirectory inside `.cutcache/` storing generated hover thumbnails.
+pub const THUMBNAILS_DIR_NAME: &str = "thumbnails";
+
+/// Subdirectory inside `.cutcache/` storing per-clip analysis JSON files.
+pub const ANALYSIS_DIR_NAME: &str = "analysis";
+
+static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Returns `<project_dir>/project.json`.
+pub fn project_file_path(project_dir: &Path) -> PathBuf {
+    project_dir.join(PROJECT_FILE_NAME)
+}
+
+/// Returns `<project_dir>/.cutcache`.
+pub fn cache_dir(project_dir: &Path) -> PathBuf {
+    project_dir.join(CACHE_DIR_NAME)
+}
+
+/// Returns `<project_dir>/.cutcache/thumbnails`.
+pub fn thumbnails_dir(project_dir: &Path) -> PathBuf {
+    cache_dir(project_dir).join(THUMBNAILS_DIR_NAME)
+}
+
+/// Returns `<project_dir>/.cutcache/analysis`.
+pub fn analysis_dir(project_dir: &Path) -> PathBuf {
+    cache_dir(project_dir).join(ANALYSIS_DIR_NAME)
+}
+
+/// Returns `<project_dir>/.cutcache/analysis/<sanitized_clip_id>.json`.
+pub fn analysis_cache_path(project_dir: &Path, clip_id: &str) -> PathBuf {
+    let safe_id = sanitize_cache_id(clip_id);
+    analysis_dir(project_dir).join(format!("{safe_id}.json"))
+}
+
+/// Creates a new project directory layout (`project.json` + `.cutcache/`).
+///
+/// Fails with [`CutError::InvalidProjectName`] if `name` is blank, or
+/// [`CutError::ProjectAlreadyExists`] if `project.json` already exists in `project_dir`.
+pub fn create_project(
+    name: impl Into<String>,
+    project_dir: impl AsRef<Path>,
+) -> Result<ProjectFile> {
+    let raw_name = name.into();
+    let trimmed_name = raw_name.trim();
+    if trimmed_name.is_empty() {
+        return Err(CutError::InvalidProjectName(
+            "Project name must not be empty".to_string(),
+        ));
+    }
+
+    let dir = project_dir.as_ref();
+    let project_path = project_file_path(dir);
+    if project_path.exists() {
+        return Err(CutError::ProjectAlreadyExists(project_path));
+    }
+
+    ensure_project_directories(dir)?;
+
+    let project = ProjectFile::new(trimmed_name.to_string(), dir.to_path_buf());
+    save_project(&project)?;
+
+    tracing::info!(
+        project_name = %project.name,
+        project_dir = %dir.display(),
+        "Created new project"
+    );
+
+    Ok(project)
+}
+
+/// Loads and validates `project.json` from `project_dir`.
+///
+/// Updates [`ProjectFile::project_dir`] to the opened directory so moved project
+/// folders save cleanly back to their current location.
+pub fn load_project(project_dir: impl AsRef<Path>) -> Result<ProjectFile> {
+    let dir = project_dir.as_ref();
+    let project_path = project_file_path(dir);
+
+    let bytes = match fs::read(&project_path) {
+        Ok(data) => data,
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            return Err(CutError::ProjectNotFound(project_path));
+        }
+        Err(err) => return Err(CutError::io(&project_path, err)),
+    };
+
+    let mut project: ProjectFile = serde_json::from_slice(&bytes)
+        .map_err(|err| CutError::serialization(format!("reading {}", project_path.display()), err))?;
+
+    if project.schema_version != CURRENT_SCHEMA_VERSION {
+        return Err(CutError::UnsupportedSchemaVersion {
+            found: project.schema_version,
+            supported: CURRENT_SCHEMA_VERSION,
+        });
+    }
+
+    project.project_dir = dir.to_path_buf();
+    ensure_project_directories(dir)?;
+
+    tracing::info!(
+        project_name = %project.name,
+        project_dir = %dir.display(),
+        clip_count = project.clips.len(),
+        "Loaded project"
+    );
+
+    Ok(project)
+}
+
+/// Atomically persists `project` to `<project.project_dir>/project.json`.
+pub fn save_project(project: &ProjectFile) -> Result<()> {
+    let project_path = project_file_path(&project.project_dir);
+    let bytes = serde_json::to_vec_pretty(project)
+        .map_err(|err| CutError::serialization("serializing ProjectFile", err))?;
+
+    atomic_write(&project_path, &bytes)?;
+
+    tracing::debug!(
+        project_name = %project.name,
+        path = %project_path.display(),
+        bytes = bytes.len(),
+        "Saved project atomically"
+    );
+
+    Ok(())
+}
+
+/// Loads a cached [`ClipAnalysis`] if present and matching `expected_key`.
+///
+/// Returns `Ok(None)` when the cache file is missing, unreadable JSON (corrupt
+/// cache), or invalidated by a changed [`AnalysisCacheKey`].
+pub fn load_cached_analysis(
+    project_dir: &Path,
+    clip_id: &str,
+    expected_key: &AnalysisCacheKey,
+) -> Result<Option<ClipAnalysis>> {
+    let path = analysis_cache_path(project_dir, clip_id);
+    let bytes = match fs::read(&path) {
+        Ok(data) => data,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(CutError::io(&path, err)),
+    };
+
+    let analysis: ClipAnalysis = match serde_json::from_slice(&bytes) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            tracing::warn!(
+                clip_id = %clip_id,
+                path = %path.display(),
+                error = %err,
+                "Ignoring corrupt analysis cache file"
+            );
+            return Ok(None);
+        }
+    };
+
+    if analysis.cache_key != *expected_key {
+        tracing::debug!(
+            clip_id = %clip_id,
+            path = %path.display(),
+            "Analysis cache invalidated due to changed file metadata"
+        );
+        return Ok(None);
+    }
+
+    Ok(Some(analysis))
+}
+
+/// Atomically writes a [`ClipAnalysis`] to `.cutcache/analysis/<clip_id>.json`.
+pub fn save_cached_analysis(
+    project_dir: &Path,
+    clip_id: &str,
+    analysis: &ClipAnalysis,
+) -> Result<()> {
+    let path = analysis_cache_path(project_dir, clip_id);
+    let bytes = serde_json::to_vec_pretty(analysis)
+        .map_err(|err| CutError::serialization(format!("serializing analysis for {clip_id}"), err))?;
+
+    atomic_write(&path, &bytes)?;
+    Ok(())
+}
+
+fn ensure_project_directories(project_dir: &Path) -> Result<()> {
+    for dir in [
+        project_dir.to_path_buf(),
+        cache_dir(project_dir),
+        thumbnails_dir(project_dir),
+        analysis_dir(project_dir),
+    ] {
+        fs::create_dir_all(&dir).map_err(|err| CutError::io(&dir, err))?;
+    }
+    Ok(())
+}
+
+fn sanitize_cache_id(clip_id: &str) -> String {
+    let sanitized: String = clip_id
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+
+    if sanitized.is_empty() {
+        "clip".to_string()
+    } else {
+        sanitized
+    }
+}
+
+/// Writes `bytes` to a unique temporary file in the target's parent directory,
+/// flushes to disk with `sync_all`, and atomically renames over `target`.
+fn atomic_write(target: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = target.parent().ok_or_else(|| {
+        CutError::InvalidInput(format!(
+            "Target path '{}' has no parent directory",
+            target.display()
+        ))
+    })?;
+
+    fs::create_dir_all(parent).map_err(|err| CutError::io(parent, err))?;
+
+    let file_name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("file");
+    let pid = std::process::id();
+    let seq = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp_path = parent.join(format!(".{file_name}.{pid}.{seq}.tmp"));
+
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(&temp_path);
+        return Err(CutError::io(&temp_path, err));
+    }
+
+    if let Err(err) = fs::rename(&temp_path, target) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(CutError::io(target, err));
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{
+        Clip, ClipDecision, CutEntry, CutPlan, CutRules, GpsCoords, ImportSource, MediaMetadata,
+        Orientation, RationalTime, RejectionReason, SortOrder, TimeRange, TimeWindowMetrics,
+        TimelineSettings, TrimMode,
+    };
+    use chrono::Utc;
+
+    struct TempDirGuard {
+        path: PathBuf,
+    }
+
+    impl TempDirGuard {
+        fn new(label: &str) -> Self {
+            let seq = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "cutcore_test_{label}_{}_{}",
+                std::process::id(),
+                seq
+            ));
+            fs::create_dir_all(&dir).expect("create temp test dir");
+            Self { path: dir }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn sample_analysis(key: AnalysisCacheKey) -> ClipAnalysis {
+        ClipAnalysis {
+            cache_key: key,
+            window_secs: 0.5,
+            windows: vec![TimeWindowMetrics {
+                start_secs: 0.0,
+                end_secs: 0.5,
+                sharpness: 0.82,
+                mean_luma: 0.51,
+                clipped_black_ratio: 0.01,
+                clipped_white_ratio: 0.02,
+                shake_score: 0.12,
+                motion_amount: 0.34,
+                is_black: false,
+                is_freeze: false,
+                scene_change: false,
+                audio_rms_db: Some(-20.5),
+                speech_activity: true,
+                end_click_detected: false,
+                quality_score: 0.85,
+            }],
+            overall_score: 0.85,
+            mean_audio_rms_db: Some(-20.5),
+        }
+    }
+
+    #[test]
+    fn default_rules_and_timeline_match_v1_spec() {
+        let rules = CutRules::default();
+        assert_eq!(rules.trim_mode, TrimMode::CleanEdges);
+        assert!((rules.min_clip_duration_secs - 2.0).abs() < f64::EPSILON);
+        assert_eq!(rules.max_clip_duration_secs, Some(15.0));
+        assert!((rules.min_quality_score - 0.35).abs() < f32::EPSILON);
+        assert_eq!(rules.sort_order, SortOrder::Chronological);
+        assert!(rules.audio_trim.enabled);
+        assert!((rules.audio_trim.speech_pre_roll_secs - 1.0).abs() < f64::EPSILON);
+        assert!((rules.audio_trim.speech_search_window_secs - 6.0).abs() < f64::EPSILON);
+        assert!(rules.audio_trim.remove_end_clicks);
+        assert!(rules.audio_trim.protect_speech);
+        assert!(rules.audio_normalization.enabled);
+        assert!((rules.audio_normalization.target_rms_db - (-18.0)).abs() < f32::EPSILON);
+        assert!((rules.audio_normalization.max_gain_db - 15.0).abs() < f32::EPSILON);
+        assert_eq!(rules.seed, 42);
+
+        let timeline = TimelineSettings::default();
+        assert_eq!(timeline.fps_num, 25);
+        assert_eq!(timeline.fps_den, 1);
+        assert_eq!(timeline.width, 3840);
+        assert_eq!(timeline.height, 2160);
+        assert_eq!(timeline.fcpxml_version, "1.9");
+    }
+
+    #[test]
+    fn project_file_json_round_trip_uses_camel_case() {
+        let now = Utc::now();
+        let cache_key = AnalysisCacheKey {
+            source_path: PathBuf::from("/footage/clip01.mp4"),
+            file_size: 12_345_678,
+            modified_unix_secs: 1_700_000_000,
+        };
+
+        let mut project = ProjectFile::new("Island 2026", PathBuf::from("/projects/island"));
+        project.import_sources = vec![
+            ImportSource::Folder {
+                path: PathBuf::from("/footage"),
+            },
+            ImportSource::Fcpxml {
+                path: PathBuf::from("/resolve/rough.fcpxml"),
+            },
+        ];
+        project.clips = vec![Clip {
+            id: "clip-001".to_string(),
+            source_path: cache_key.source_path.clone(),
+            file_size: cache_key.file_size,
+            modified_unix_secs: cache_key.modified_unix_secs,
+            metadata: Some(MediaMetadata {
+                duration_secs: 12.5,
+                fps_num: 25,
+                fps_den: 1,
+                width: 3840,
+                height: 2160,
+                rotation: 0,
+                orientation: Orientation::Landscape,
+                codec: "hevc".to_string(),
+                bit_depth: Some(10),
+                is_hdr: false,
+                has_audio: true,
+                audio_sample_rate: Some(48_000),
+                audio_channels: Some(2),
+                creation_time: Some(now),
+                camera_model: Some("Sony A7 IV".to_string()),
+                gps: Some(GpsCoords {
+                    latitude: 64.1466,
+                    longitude: -21.9426,
+                    altitude: Some(14.0),
+                }),
+            }),
+            thumbnails: vec![PathBuf::from(".cutcache/thumbnails/clip-001_0.jpg")],
+            analysis: Some(sample_analysis(cache_key)),
+            decision: ClipDecision::Favorite,
+            user_overridden: true,
+            rejection_reasons: vec![RejectionReason::TooShaky],
+            timeline_index: Some(0),
+            source_bounds: Some(TimeRange {
+                start_secs: 1.0,
+                end_secs: 11.0,
+            }),
+            probe_error: None,
+        }];
+        project.last_cut_plan = Some(CutPlan {
+            created_at: now,
+            seed: 42,
+            timeline: TimelineSettings::default(),
+            total_duration: RationalTime::new(250, 25),
+            entries: vec![CutEntry {
+                clip_id: "clip-001".to_string(),
+                source_path: PathBuf::from("/footage/clip01.mp4"),
+                in_point: RationalTime::new(25, 25),
+                duration: RationalTime::new(250, 25),
+                timeline_offset: RationalTime::zero(),
+                gain_db: Some(2.5),
+                speech_protected: true,
+                end_click_trimmed: true,
+            }],
+            excluded_clip_ids: vec!["clip-002".to_string()],
+        });
+
+        let json = serde_json::to_string_pretty(&project).expect("serialize project");
+        assert!(json.contains("\"schemaVersion\""));
+        assert!(json.contains("\"projectDir\""));
+        assert!(json.contains("\"importSources\""));
+        assert!(json.contains("\"type\": \"folder\""));
+        assert!(json.contains("\"type\": \"fcpxml\""));
+        assert!(json.contains("\"minClipDurationSecs\""));
+        assert!(json.contains("\"speechPreRollSecs\""));
+        assert!(json.contains("\"targetRmsDb\""));
+        assert!(json.contains("\"fcpxmlVersion\""));
+        assert!(json.contains("\"lastCutPlan\""));
+
+        let decoded: ProjectFile = serde_json::from_str(&json).expect("deserialize project");
+        assert_eq!(decoded, project);
+    }
+
+    #[test]
+    fn create_load_and_atomic_save_project() {
+        let tmp = TempDirGuard::new("atomic_save");
+
+        let mut created = create_project("Alpen Tour", tmp.path()).expect("create project");
+        assert_eq!(created.schema_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(created.name, "Alpen Tour");
+        assert!(project_file_path(tmp.path()).is_file());
+        assert!(cache_dir(tmp.path()).is_dir());
+        assert!(thumbnails_dir(tmp.path()).is_dir());
+        assert!(analysis_dir(tmp.path()).is_dir());
+
+        // Creating again in the same directory must fail.
+        let dup = create_project("Duplicate", tmp.path());
+        assert!(matches!(dup, Err(CutError::ProjectAlreadyExists(_))));
+
+        // Modify and save atomically.
+        created.rules.min_quality_score = 0.5;
+        created.timeline.fps_num = 50;
+        save_project(&created).expect("save updated project");
+
+        // Ensure no leftover .tmp files exist.
+        let leftover_tmps: Vec<_> = fs::read_dir(tmp.path())
+            .expect("read project dir")
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .map(|name| name.ends_with(".tmp"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        assert!(leftover_tmps.is_empty());
+
+        let loaded = load_project(tmp.path()).expect("load project");
+        assert_eq!(loaded, created);
+    }
+
+    #[test]
+    fn create_project_rejects_blank_name_and_load_rejects_bad_schema() {
+        let tmp = TempDirGuard::new("validation");
+
+        let err = create_project("   ", tmp.path());
+        assert!(matches!(err, Err(CutError::InvalidProjectName(_))));
+
+        let missing = load_project(tmp.path());
+        assert!(matches!(missing, Err(CutError::ProjectNotFound(_))));
+
+        let mut bad_project = ProjectFile::new("Future", tmp.path().to_path_buf());
+        bad_project.schema_version = CURRENT_SCHEMA_VERSION + 99;
+        save_project(&bad_project).expect("write future schema");
+
+        let unsupported = load_project(tmp.path());
+        assert!(matches!(
+            unsupported,
+            Err(CutError::UnsupportedSchemaVersion { found, supported })
+                if found == CURRENT_SCHEMA_VERSION + 99 && supported == CURRENT_SCHEMA_VERSION
+        ));
+    }
+
+    #[test]
+    fn analysis_cache_validates_key_and_handles_corrupt_files() {
+        let tmp = TempDirGuard::new("analysis_cache");
+        let _ = create_project("Cache Test", tmp.path()).expect("create project");
+
+        let key = AnalysisCacheKey {
+            source_path: PathBuf::from("/clips/c001.mov"),
+            file_size: 500_000,
+            modified_unix_secs: 1_710_000_000,
+        };
+        let analysis = sample_analysis(key.clone());
+
+        save_cached_analysis(tmp.path(), "clip/001", &analysis).expect("save cache");
+
+        // Sanitized path stays inside .cutcache/analysis/.
+        let cache_path = analysis_cache_path(tmp.path(), "clip/001");
+        assert_eq!(cache_path.parent(), Some(analysis_dir(tmp.path()).as_path()));
+
+        // Exact key hit.
+        let hit = load_cached_analysis(tmp.path(), "clip/001", &key).expect("load hit");
+        assert_eq!(hit, Some(analysis));
+
+        // Changed file size -> cache miss.
+        let mut changed_size = key.clone();
+        changed_size.file_size += 1;
+        assert_eq!(
+            load_cached_analysis(tmp.path(), "clip/001", &changed_size).expect("size miss"),
+            None
+        );
+
+        // Changed mtime -> cache miss.
+        let mut changed_mtime = key.clone();
+        changed_mtime.modified_unix_secs += 10;
+        assert_eq!(
+            load_cached_analysis(tmp.path(), "clip/001", &changed_mtime).expect("mtime miss"),
+            None
+        );
+
+        // Changed source path -> cache miss.
+        let mut changed_path = key.clone();
+        changed_path.source_path = PathBuf::from("/clips/other.mov");
+        assert_eq!(
+            load_cached_analysis(tmp.path(), "clip/001", &changed_path).expect("path miss"),
+            None
+        );
+
+        // Corrupt JSON -> graceful cache miss (Ok(None)).
+        fs::write(&cache_path, b"{ not valid json").expect("corrupt cache");
+        assert_eq!(
+            load_cached_analysis(tmp.path(), "clip/001", &key).expect("corrupt miss"),
+            None
+        );
+    }
+
+    #[test]
+    fn orientation_and_rational_time_helpers() {
+        assert_eq!(Orientation::from_dimensions(3840, 2160, 0), Orientation::Landscape);
+        assert_eq!(Orientation::from_dimensions(3840, 2160, 90), Orientation::Portrait);
+        assert_eq!(Orientation::from_dimensions(3840, 2160, -90), Orientation::Portrait);
+        assert_eq!(Orientation::from_dimensions(1080, 1920, 180), Orientation::Portrait);
+        assert_eq!(Orientation::from_dimensions(1080, 1080, 90), Orientation::Square);
+
+        assert_eq!(RationalTime::zero().to_fcpxml_string(), "0s");
+        assert_eq!(RationalTime::new(100, 25).to_fcpxml_string(), "100/25s");
+        assert_eq!(RationalTime::new(100, 25).to_secs(), Some(4.0));
+        assert_eq!(RationalTime::new(10, 0).to_secs(), None);
+    }
+}

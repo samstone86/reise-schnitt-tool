@@ -1,0 +1,185 @@
+import { ref, computed } from 'vue';
+import { defineStore } from 'pinia';
+import type {
+  AppInfo,
+  AppTab,
+  CutRules,
+  JobProgressEvent,
+  ProjectFile,
+  TimelineSettings,
+} from '@/types/project';
+import {
+  cancelCurrentJobIpc,
+  createProjectIpc,
+  FALLBACK_FFMPEG_LGPL_NOTICE,
+  formatIpcError,
+  getAppInfoIpc,
+  getProjectStateIpc,
+  isTauriRuntime,
+  listenJobProgress,
+  openProjectIpc,
+  saveProjectIpc,
+  updateCutRulesIpc,
+  updateTimelineSettingsIpc,
+} from '@/services/tauri';
+
+export const useProjectStore = defineStore('project', () => {
+  const project = ref<ProjectFile | null>(null);
+  const activeTab = ref<AppTab>('import');
+  const progress = ref<JobProgressEvent | null>(null);
+  const appInfo = ref<AppInfo>({
+    version: '0.1.0',
+    ffmpegLicenseNotice: FALLBACK_FFMPEG_LGPL_NOTICE,
+    sidecarAvailable: false,
+  });
+  const errorMessage = ref<string | null>(null);
+  const isBusy = ref<boolean>(false);
+  const isTauri = ref<boolean>(isTauriRuntime());
+
+  let unlistenProgress: (() => void) | null = null;
+
+  const hasProject = computed(() => project.value !== null);
+
+  function clearError(): void {
+    errorMessage.value = null;
+  }
+
+  function setError(message: string): void {
+    errorMessage.value = message;
+  }
+
+  function setActiveTab(tab: AppTab): void {
+    activeTab.value = tab;
+  }
+
+  async function init(): Promise<void> {
+    isTauri.value = isTauriRuntime();
+    try {
+      const [info, existingProject] = await Promise.all([getAppInfoIpc(), getProjectStateIpc()]);
+      appInfo.value = info;
+      if (existingProject) {
+        project.value = existingProject;
+      }
+      if (!unlistenProgress) {
+        unlistenProgress = await listenJobProgress((event) => {
+          progress.value = event;
+          if (event.cancelled || (event.total > 0 && event.done >= event.total)) {
+            isBusy.value = false;
+          } else {
+            isBusy.value = true;
+          }
+        });
+      }
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+    }
+  }
+
+  function dispose(): void {
+    if (unlistenProgress) {
+      unlistenProgress();
+      unlistenProgress = null;
+    }
+  }
+
+  async function createProject(name: string, projectDir: string): Promise<boolean> {
+    clearError();
+    isBusy.value = true;
+    try {
+      project.value = await createProjectIpc(name, projectDir);
+      return true;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return false;
+    } finally {
+      isBusy.value = false;
+    }
+  }
+
+  async function openProject(projectDir: string): Promise<boolean> {
+    clearError();
+    isBusy.value = true;
+    try {
+      project.value = await openProjectIpc(projectDir);
+      return true;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return false;
+    } finally {
+      isBusy.value = false;
+    }
+  }
+
+  async function saveProject(): Promise<boolean> {
+    clearError();
+    isBusy.value = true;
+    try {
+      await saveProjectIpc();
+      return true;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return false;
+    } finally {
+      isBusy.value = false;
+    }
+  }
+
+  async function updateRules(rules: CutRules): Promise<boolean> {
+    clearError();
+    isBusy.value = true;
+    try {
+      project.value = await updateCutRulesIpc(rules);
+      return true;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return false;
+    } finally {
+      isBusy.value = false;
+    }
+  }
+
+  async function updateTimeline(timeline: TimelineSettings): Promise<boolean> {
+    clearError();
+    isBusy.value = true;
+    try {
+      project.value = await updateTimelineSettingsIpc(timeline);
+      return true;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return false;
+    } finally {
+      isBusy.value = false;
+    }
+  }
+
+  async function cancelJob(): Promise<void> {
+    clearError();
+    try {
+      await cancelCurrentJobIpc();
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+    }
+  }
+
+  return {
+    project,
+    activeTab,
+    progress,
+    appInfo,
+    errorMessage,
+    isBusy,
+    isTauri,
+    hasProject,
+    init,
+    dispose,
+    clearError,
+    setError,
+    setActiveTab,
+    createProject,
+    openProject,
+    saveProject,
+    updateRules,
+    updateTimeline,
+    cancelJob,
+  };
+});

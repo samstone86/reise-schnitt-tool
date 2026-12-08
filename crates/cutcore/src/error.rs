@@ -1,0 +1,73 @@
+//! Error types for the `cutcore` domain crate.
+
+use std::path::{Path, PathBuf};
+
+/// Convenient result alias using [`CutError`].
+pub type Result<T> = std::result::Result<T, CutError>;
+
+/// Domain and persistence errors produced by `cutcore`.
+#[derive(Debug, thiserror::Error)]
+pub enum CutError {
+    /// Filesystem I/O failure associated with a specific path.
+    #[error("I/O error at '{}': {source}", path.display())]
+    Io {
+        /// Path that caused the I/O failure.
+        path: PathBuf,
+        /// Underlying OS I/O error.
+        #[source]
+        source: std::io::Error,
+    },
+
+    /// JSON serialization or deserialization failure.
+    #[error("JSON serialization error ({context}): {source}")]
+    Serialization {
+        /// Human-readable context describing what was being serialized or parsed.
+        context: String,
+        /// Underlying `serde_json` error.
+        #[source]
+        source: serde_json::Error,
+    },
+
+    /// No `project.json` was found in the requested directory.
+    #[error("Project file not found at '{}'", .0.display())]
+    ProjectNotFound(PathBuf),
+
+    /// A `project.json` already exists in the target directory.
+    #[error("Project already exists at '{}'", .0.display())]
+    ProjectAlreadyExists(PathBuf),
+
+    /// Project file schema version is not supported by this version of `cutcore`.
+    #[error("Unsupported project schema version {found} (supported: {supported})")]
+    UnsupportedSchemaVersion {
+        /// Schema version found in the file.
+        found: u32,
+        /// Schema version supported by this build.
+        supported: u32,
+    },
+
+    /// Project name failed validation (e.g. empty or whitespace-only).
+    #[error("Invalid project name: {0}")]
+    InvalidProjectName(String),
+
+    /// Generic invalid domain input.
+    #[error("Invalid input: {0}")]
+    InvalidInput(String),
+}
+
+impl CutError {
+    /// Constructs a [`CutError::Io`] from a path and `std::io::Error`.
+    pub fn io(path: impl AsRef<Path>, source: std::io::Error) -> Self {
+        Self::Io {
+            path: path.as_ref().to_path_buf(),
+            source,
+        }
+    }
+
+    /// Constructs a [`CutError::Serialization`] from context and `serde_json::Error`.
+    pub fn serialization(context: impl Into<String>, source: serde_json::Error) -> Self {
+        Self::Serialization {
+            context: context.into(),
+            source,
+        }
+    }
+}
