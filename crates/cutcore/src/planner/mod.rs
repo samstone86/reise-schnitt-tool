@@ -228,7 +228,7 @@ fn fnv1a_seeded_hash(seed: u64, clip_id: &str) -> u64 {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(FNV_PRIME);
     }
-    for byte in clip_id.as_bytes() {
+    for byte in clip_id.bytes() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(FNV_PRIME);
     }
