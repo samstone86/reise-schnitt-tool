@@ -79,7 +79,12 @@ const resolutionLabel = computed(() => {
   return `${tl.width} × ${tl.height}`;
 });
 
+const hasCutPlan = computed(
+  () => store.project?.lastCutPlan !== null && store.project?.lastCutPlan !== undefined,
+);
 const usingCutPlan = computed(() => (store.project?.lastCutPlan?.entries.length ?? 0) > 0);
+const isEmptyCutPlan = computed(() => hasCutPlan.value && !usingCutPlan.value);
+const excludedClipCount = computed(() => store.project?.lastCutPlan?.excludedClipIds.length ?? 0);
 
 const exportRows = computed<ExportPreviewRow[]>(() => {
   const project = store.project;
@@ -87,7 +92,7 @@ const exportRows = computed<ExportPreviewRow[]>(() => {
     return [];
   }
 
-  if (project.lastCutPlan && project.lastCutPlan.entries.length > 0) {
+  if (project.lastCutPlan !== null) {
     return project.lastCutPlan.entries.map((entry, idx) => {
       const inSecs = rationalToSecs(entry.inPoint);
       const durationSecs = rationalToSecs(entry.duration);
@@ -135,14 +140,22 @@ const exportRows = computed<ExportPreviewRow[]>(() => {
 });
 
 const totalDurationSecs = computed(() => {
-  if (usingCutPlan.value && store.project?.lastCutPlan) {
+  if (store.project?.lastCutPlan) {
     return rationalToSecs(store.project.lastCutPlan.totalDuration);
   }
   return exportRows.value.reduce((sum, row) => sum + row.durationSecs, 0);
 });
 
+const canGenerateCutPlan = computed(() => store.hasProject && !store.isBusy);
 const canExport = computed(() => store.hasProject && exportRows.value.length > 0 && !store.isBusy);
 const canReveal = computed(() => store.lastExportPath !== null && !store.isBusy);
+
+async function handleGenerateCutPlan(): Promise<void> {
+  if (!store.project) {
+    return;
+  }
+  await store.generateCutPlan();
+}
 
 async function handleExportFcpxml(): Promise<void> {
   if (!store.project) {
@@ -198,15 +211,26 @@ async function handleRevealExport(): Promise<void> {
         <div class="stat-desc">
           Gesamtdauer {{ formatTimecode(totalDurationSecs) }} ·
           {{
-            usingCutPlan
+            hasCutPlan
               ? 'Schnittplan'
               : exportRows.length > 0
                 ? 'Aktive Clips'
                 : 'Keine Clips vorhanden'
-          }}
+          }}<template v-if="hasCutPlan && excludedClipCount > 0">
+            · {{ excludedClipCount }} ausgeschlossen
+          </template>
         </div>
       </div>
     </section>
+
+    <!-- Hinweis bei leerem Schnittplan -->
+    <div v-if="isEmptyCutPlan" role="alert" class="alert alert-info alert-soft sm:alert-horizontal">
+      <span>
+        Der berechnete Schnittplan enthält keine Clips – alle Clips wurden durch die aktuellen
+        Schnittregeln ausgeschlossen oder sind zu kurz. Passen Sie im Tab „3. Schnittregeln“ die
+        Schwellenwerte an oder markieren Sie gewünschte Clips im Tab „2. Sichten“.
+      </span>
+    </div>
 
     <!-- Erfolgs-Banner nach FCPXML-Export -->
     <div
@@ -238,6 +262,14 @@ async function handleRevealExport(): Promise<void> {
             </p>
           </div>
           <div class="flex flex-wrap gap-2">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              :disabled="!canGenerateCutPlan"
+              @click="handleGenerateCutPlan"
+            >
+              {{ usingCutPlan ? 'Schnittplan neu berechnen' : 'Schnittplan berechnen' }}
+            </button>
             <button
               type="button"
               class="btn btn-primary"

@@ -7,3 +7,4 @@
 - Implement rational time engine, RFC 3986 file:// URL codec, and FCPXML 1.9/1.10/1.11 import/export with Resolve 21 IPC/UI wiring
 - Implement recursive folder import, ffprobe metadata parsing, parallel 5-thumbnail generation with caching, and Sichten clip card grid with hover scrubbing
 - Implement parallel video/audio FFmpeg pipe analysis, quality scoring, auto-rejection, and analysis IPC/UI integration
+- Implement deterministic cut planner, CleanEdges/BestWindow trimming, speech pre-roll & end-click protection, O-Ton normalization, and IPC/UI integration

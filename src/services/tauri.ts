@@ -158,6 +158,11 @@ export async function setClipDecisionIpc(
   return invoke<ProjectFile>('set_clip_decision', { clipId, decision });
 }
 
+export async function generateCutPlanIpc(): Promise<ProjectFile> {
+  assertTauriRuntime();
+  return invoke<ProjectFile>('generate_cut_plan');
+}
+
 export async function exportFcpxmlIpc(outputPath: string): Promise<string> {
   assertTauriRuntime();
   return invoke<string>('export_fcpxml', { outputPath });

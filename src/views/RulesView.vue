@@ -73,9 +73,7 @@ const fpsPreset = computed({
   },
 });
 
-async function handleSave(): Promise<void> {
-  savedNotice.value = null;
-
+async function saveSettings(): Promise<boolean> {
   const rulesPayload: CutRules = {
     trimMode: rulesForm.trimMode,
     minClipDurationSecs: Number(rulesForm.minClipDurationSecs),
@@ -107,12 +105,32 @@ async function handleSave(): Promise<void> {
 
   const rulesOk = await store.updateRules(rulesPayload);
   if (!rulesOk) {
+    return false;
+  }
+
+  return store.updateTimeline(timelinePayload);
+}
+
+async function handleSave(): Promise<void> {
+  savedNotice.value = null;
+  const saved = await saveSettings();
+  if (saved) {
+    savedNotice.value = 'Schnittregeln und Timeline-Einstellungen wurden gespeichert.';
+  }
+}
+
+async function handleGenerateCutPlan(): Promise<void> {
+  savedNotice.value = null;
+  const saved = await saveSettings();
+  if (!saved) {
     return;
   }
 
-  const timelineOk = await store.updateTimeline(timelinePayload);
-  if (timelineOk) {
-    savedNotice.value = 'Schnittregeln und Timeline-Einstellungen wurden gespeichert.';
+  const ok = await store.generateCutPlan();
+  if (ok && store.project?.lastCutPlan) {
+    const entriesCount = store.project.lastCutPlan.entries.length;
+    const excludedCount = store.project.lastCutPlan.excludedClipIds.length;
+    savedNotice.value = `Schnittplan erstellt: ${entriesCount} Clips übernommen, ${excludedCount} ausgeschlossen.`;
   }
 }
 </script>
@@ -362,7 +380,15 @@ async function handleSave(): Promise<void> {
           </fieldset>
         </div>
 
-        <div class="card-actions justify-end pt-4">
+        <div class="card-actions flex-wrap justify-end gap-2 pt-4">
+          <button
+            type="button"
+            class="btn btn-secondary"
+            :disabled="!store.hasProject || store.isBusy"
+            @click="handleGenerateCutPlan"
+          >
+            Schnittplan berechnen
+          </button>
           <button
             type="submit"
             class="btn btn-primary"

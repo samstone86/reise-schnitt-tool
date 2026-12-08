@@ -12,9 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
-use cutcore::fcpxml::{
-    build_passthrough_cut_plan, export_fcpxml_to_file, import_fcpxml_file, ImportedClipRef,
-};
+use cutcore::analysis::evaluate_clip_decision;
+use cutcore::fcpxml::{export_fcpxml_to_file, import_fcpxml_file, ImportedClipRef};
 use cutcore::import::{detect_dominant_timeline_settings, scan_folders_recursive};
 use cutcore::models::{
     Clip, ClipDecision, CutRules, ImportSource, ProjectFile, SortOrder, TimelineSettings,
@@ -22,6 +21,7 @@ use cutcore::models::{
 use cutcore::pipeline::{
     analyze_clips as run_analyze_clips, probe_and_thumbnail_clips, AnalysisProgress, ProbeProgress,
 };
+use cutcore::planner::generate_cut_plan as build_cut_plan;
 use cutcore::project_store;
 use cutcore::thumbnails::{are_thumbnails_valid, DEFAULT_THUMBNAIL_COUNT};
 use serde::{Deserialize, Serialize};
@@ -241,6 +241,12 @@ async fn update_cut_rules(
     };
 
     project.rules = rules;
+    for clip in &mut project.clips {
+        if clip.analysis.is_some() {
+            evaluate_clip_decision(clip, &project.rules);
+        }
+    }
+    project.last_cut_plan = None;
     project_store::save_project(project).map_err(|err| {
         error!(error = %err, "Failed to save updated cut rules");
         format!("Schnittregeln konnten nicht gespeichert werden: {err}")
@@ -262,6 +268,7 @@ async fn update_timeline_settings(
     };
 
     project.timeline = timeline;
+    project.last_cut_plan = None;
     project_store::save_project(project).map_err(|err| {
         error!(error = %err, "Failed to save updated timeline settings");
         format!("Timeline-Einstellungen konnten nicht gespeichert werden: {err}")
@@ -695,6 +702,7 @@ async fn set_clip_decision(
 
     clip.decision = decision;
     clip.user_overridden = true;
+    project.last_cut_plan = None;
 
     project_store::save_project(project).map_err(|err| {
         error!(error = %err, clip_id = %trimmed_id, "Failed to save clip decision");
@@ -762,7 +770,42 @@ async fn import_fcpxml(
     Ok(project.clone())
 }
 
-/// Exports the active project's cut plan (or a passthrough plan) as FCPXML to `output_path`.
+/// Generates a deterministic cut plan for the active project, stores it on the project,
+/// persists the project, and returns the updated project state.
+#[tauri::command]
+async fn generate_cut_plan(state: State<'_, AppState>) -> Result<ProjectFile, String> {
+    let mut guard = state.project.lock().await;
+    let Some(project) = guard.as_mut() else {
+        return Err(NO_PROJECT_ERROR.to_string());
+    };
+
+    let plan = build_cut_plan(project).map_err(|err| {
+        error!(error = %err, name = %project.name, "Failed to generate cut plan");
+        format!("Schnittplan konnte nicht erstellt werden: {err}")
+    })?;
+
+    let entries = plan.entries.len();
+    let excluded = plan.excluded_clip_ids.len();
+    let total_duration = plan.total_duration;
+
+    project.last_cut_plan = Some(plan);
+    project_store::save_project(project).map_err(|err| {
+        error!(error = %err, dir = %project.project_dir.display(), "Failed to save project after cut plan generation");
+        format!("Projekt konnte nach der Schnittplanung nicht gespeichert werden: {err}")
+    })?;
+
+    info!(
+        name = %project.name,
+        entries,
+        excluded,
+        ?total_duration,
+        "Generated cut plan"
+    );
+
+    Ok(project.clone())
+}
+
+/// Exports the active project's cut plan (generating one if none exists yet) as FCPXML to `output_path`.
 #[tauri::command]
 async fn export_fcpxml(
     output_path: String,
@@ -780,7 +823,10 @@ async fn export_fcpxml(
 
     let plan = match project.last_cut_plan.clone() {
         Some(existing) => existing,
-        None => build_passthrough_cut_plan(&project.clips, &project.timeline, project.rules.seed),
+        None => build_cut_plan(project).map_err(|err| {
+            error!(error = %err, name = %project.name, "Failed to generate cut plan for export");
+            format!("Schnittplan konnte nicht erstellt werden: {err}")
+        })?,
     };
 
     if plan.entries.is_empty() {
@@ -886,6 +932,7 @@ pub fn run() {
             probe_missing_clips,
             analyze_clips,
             set_clip_decision,
+            generate_cut_plan,
             import_fcpxml,
             export_fcpxml,
             reveal_in_folder,

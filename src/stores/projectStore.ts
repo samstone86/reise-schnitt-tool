@@ -16,6 +16,7 @@ import {
   exportFcpxmlIpc,
   FALLBACK_FFMPEG_LGPL_NOTICE,
   formatIpcError,
+  generateCutPlanIpc,
   getAppInfoIpc,
   getProjectStateIpc,
   importFcpxmlIpc,
@@ -290,6 +291,27 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  async function generateCutPlan(): Promise<boolean> {
+    clearError();
+    clearStatus();
+    isBusy.value = true;
+    busyLabel.value = 'Schnittplan wird berechnet…';
+    try {
+      const updated = await generateCutPlanIpc();
+      project.value = updated;
+      const entries = updated.lastCutPlan?.entries.length ?? 0;
+      const excluded = updated.lastCutPlan?.excludedClipIds.length ?? 0;
+      statusMessage.value = `Schnittplan erstellt: ${entries} Clips übernommen, ${excluded} ausgeschlossen.`;
+      return true;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return false;
+    } finally {
+      busyLabel.value = null;
+      isBusy.value = false;
+    }
+  }
+
   async function exportFcpxml(outputPath: string): Promise<string | null> {
     clearError();
     clearStatus();
@@ -360,6 +382,7 @@ export const useProjectStore = defineStore('project', () => {
     probeMissingClips,
     analyzeClips,
     setClipDecision,
+    generateCutPlan,
     exportFcpxml,
     revealInFolder,
     cancelJob,

@@ -9,6 +9,7 @@ pub mod fcpxml;
 pub mod import;
 pub mod models;
 pub mod pipeline;
+pub mod planner;
 pub mod probe;
 pub mod project_store;
 pub mod thumbnails;
