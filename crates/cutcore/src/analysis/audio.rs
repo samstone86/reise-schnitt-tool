@@ -189,8 +189,8 @@ pub fn analyze_audio_file(
         }
 
         sample_buf.clear();
-        for raw in byte_buf[..complete_samples * 4].chunks_exact(4) {
-            let sample = f32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+        for raw in byte_buf[..complete_samples * 4].as_chunks::<4>().0 {
+            let sample = f32::from_le_bytes(*raw);
             sample_buf.push(if sample.is_finite() { sample } else { 0.0 });
         }
 
@@ -229,10 +229,7 @@ pub fn analyze_audio_file(
         } else {
             format!("ffmpeg audio decode exited with status {status}: {trimmed}")
         };
-        return Err(CutError::io(
-            source_path,
-            io::Error::new(io::ErrorKind::Other, reason),
-        ));
+        return Err(CutError::io(source_path, io::Error::other(reason)));
     }
 
     let decoded_duration_secs = total_samples as f64 / ANALYSIS_SAMPLE_RATE as f64;

@@ -623,8 +623,10 @@ mod tests {
             .contains(&RejectionReason::Overexposed));
 
         // LowOverallQuality
-        let mut strict_rules = CutRules::default();
-        strict_rules.min_quality_score = 0.95;
+        let strict_rules = CutRules {
+            min_quality_score: 0.95,
+            ..Default::default()
+        };
         let mut clip = make_clip(
             Some(sample_metadata(5.0)),
             Some(merge_and_score_analysis(

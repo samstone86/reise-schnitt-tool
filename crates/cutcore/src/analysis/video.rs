@@ -276,10 +276,7 @@ pub fn analyze_video_file(
         } else {
             format!("ffmpeg video analysis exited with status {status}: {stderr_text}")
         };
-        return Err(CutError::io(
-            source_path,
-            std::io::Error::new(std::io::ErrorKind::Other, message),
-        ));
+        return Err(CutError::io(source_path, std::io::Error::other(message)));
     }
 
     Ok(analyzer.finish())
@@ -730,7 +727,7 @@ mod tests {
         let mut buf = vec![0u8; width * height];
         for y in 0..height {
             for x in 0..width {
-                let is_high = ((x / tile) + (y / tile)) % 2 == 0;
+                let is_high = ((x / tile) + (y / tile)).is_multiple_of(2);
                 buf[y * width + x] = if is_high { high } else { low };
             }
         }

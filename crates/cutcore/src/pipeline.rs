@@ -277,7 +277,7 @@ where
             .is_some_and(|existing| existing.cache_key == cache_key);
 
         if in_memory_valid {
-            scoring::evaluate_clip_decision(*clip, rules);
+            scoring::evaluate_clip_decision(clip, rules);
         } else {
             let cached_analysis =
                 match project_store::load_cached_analysis(project_dir, &clip.id, &cache_key) {
@@ -294,13 +294,13 @@ where
 
             if let Some(cached) = cached_analysis {
                 clip.analysis = Some(cached);
-                scoring::evaluate_clip_decision(*clip, rules);
+                scoring::evaluate_clip_decision(clip, rules);
             } else {
                 if cancel.load(Ordering::SeqCst) {
                     return;
                 }
                 clip.analysis = None;
-                match analysis::analyze_single_clip(ffmpeg_bin, &**clip, cancel) {
+                match analysis::analyze_single_clip(ffmpeg_bin, clip, cancel) {
                     Ok(result) => {
                         if let Err(err) =
                             project_store::save_cached_analysis(project_dir, &clip.id, &result)
@@ -312,7 +312,7 @@ where
                             );
                         }
                         clip.analysis = Some(result);
-                        scoring::evaluate_clip_decision(*clip, rules);
+                        scoring::evaluate_clip_decision(clip, rules);
                     }
                     Err(CutError::Cancelled) => {
                         return;
@@ -324,7 +324,7 @@ where
                             error = %err,
                             "Clip analysis failed"
                         );
-                        scoring::evaluate_clip_decision(*clip, rules);
+                        scoring::evaluate_clip_decision(clip, rules);
                     }
                 }
             }
@@ -551,8 +551,10 @@ mod tests {
         let unprobed = make_unprobed_clip("clip-unprobed", PathBuf::from("/clips/unprobed.mp4"));
 
         let mut clips = vec![disk_cached, mem_cached, unprobed];
-        let mut rules = CutRules::default();
-        rules.min_quality_score = 0.50;
+        let rules = CutRules {
+            min_quality_score: 0.50,
+            ..Default::default()
+        };
 
         let cancel = AtomicBool::new(false);
         let events = Mutex::new(Vec::<AnalysisProgress>::new());

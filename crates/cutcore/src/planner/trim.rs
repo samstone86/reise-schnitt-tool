@@ -596,10 +596,12 @@ mod tests {
             make_window(5.0, 6.0, 0.60),
         ];
         let clip = make_clip(6.0, windows);
-        let mut rules = CutRules::default();
-        rules.trim_mode = TrimMode::CleanEdges;
-        rules.min_clip_duration_secs = 2.0;
-        rules.max_clip_duration_secs = Some(3.0);
+        let rules = CutRules {
+            trim_mode: TrimMode::CleanEdges,
+            min_clip_duration_secs: 2.0,
+            max_clip_duration_secs: Some(3.0),
+            ..Default::default()
+        };
 
         let sel = select_clip_trim(&clip, &rules).expect("trim selection");
         assert!((sel.start_secs - 1.0).abs() < 1e-6);
@@ -648,10 +650,12 @@ mod tests {
         windows[4].speech_activity = true;
 
         let clip = make_clip(6.0, windows);
-        let mut rules = CutRules::default();
-        rules.trim_mode = TrimMode::BestWindow;
-        rules.min_clip_duration_secs = 2.0;
-        rules.max_clip_duration_secs = Some(2.0);
+        let mut rules = CutRules {
+            trim_mode: TrimMode::BestWindow,
+            min_clip_duration_secs: 2.0,
+            max_clip_duration_secs: Some(2.0),
+            ..Default::default()
+        };
         rules.audio_trim.enabled = true;
         rules.audio_trim.speech_search_window_secs = 0.0; // isolate protect_speech
         rules.audio_trim.protect_speech = true;
@@ -723,10 +727,12 @@ mod tests {
         assert!((bounds.start_secs - 2.0).abs() < 1e-6);
         assert!((bounds.end_secs - 5.0).abs() < 1e-6);
 
-        let mut rules = CutRules::default();
-        rules.trim_mode = TrimMode::BestWindow;
-        rules.min_clip_duration_secs = 1.0;
-        rules.max_clip_duration_secs = Some(2.0);
+        let rules = CutRules {
+            trim_mode: TrimMode::BestWindow,
+            min_clip_duration_secs: 1.0,
+            max_clip_duration_secs: Some(2.0),
+            ..Default::default()
+        };
 
         let sel = select_clip_trim(&clip, &rules).expect("trim selection");
         assert!(sel.start_secs >= 2.0 - 1e-6);

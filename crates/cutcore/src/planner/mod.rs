@@ -368,8 +368,10 @@ mod tests {
         let clip_mid_fallback = make_clip("c_mid", 5.0, 2_000, None);
         let clip_early_creation = make_clip("c_early", 5.0, 9_000, Some(utc_secs(1_000)));
 
-        let mut rules = CutRules::default();
-        rules.sort_order = SortOrder::Chronological;
+        let rules = CutRules {
+            sort_order: SortOrder::Chronological,
+            ..Default::default()
+        };
 
         let plan = generate_cut_plan_from_parts(
             &[clip_late_creation, clip_mid_fallback, clip_early_creation],
@@ -396,8 +398,10 @@ mod tests {
         let c_unindexed_early = make_clip("c_u1", 5.0, 500, Some(utc_secs(500)));
         let c_unindexed_late = make_clip("c_u2", 5.0, 900, Some(utc_secs(900)));
 
-        let mut rules = CutRules::default();
-        rules.sort_order = SortOrder::TimelineOrder;
+        let rules = CutRules {
+            sort_order: SortOrder::TimelineOrder,
+            ..Default::default()
+        };
 
         let plan = generate_cut_plan_from_parts(
             &[c_unindexed_late, c1, c2, c0, c_unindexed_early],
@@ -437,8 +441,10 @@ mod tests {
             a.overall_score = 0.95;
         }
 
-        let mut rules = CutRules::default();
-        rules.sort_order = SortOrder::Score;
+        let rules = CutRules {
+            sort_order: SortOrder::Score,
+            ..Default::default()
+        };
 
         let plan = generate_cut_plan_from_parts(
             &[low, keep_tie, unanalyzed, fav_tie, top],
@@ -464,8 +470,10 @@ mod tests {
 
         let too_short = make_clip("too_short", 1.2, 1_003, Some(utc_secs(1_003)));
 
-        let mut rules = CutRules::default();
-        rules.min_clip_duration_secs = 2.0;
+        let rules = CutRules {
+            min_clip_duration_secs: 2.0,
+            ..Default::default()
+        };
 
         let plan = generate_cut_plan_from_parts(
             &[valid, rejected, no_bounds, too_short],
@@ -498,9 +506,11 @@ mod tests {
             fps_den: 1,
             ..TimelineSettings::default()
         };
-        let mut rules = CutRules::default();
-        rules.trim_mode = TrimMode::CleanEdges;
-        rules.min_clip_duration_secs = 1.0;
+        let rules = CutRules {
+            trim_mode: TrimMode::CleanEdges,
+            min_clip_duration_secs: 1.0,
+            ..Default::default()
+        };
 
         let pal_plan =
             generate_cut_plan_from_parts(&pal_clips, &rules, &pal_timeline).expect("PAL plan");
@@ -563,8 +573,10 @@ mod tests {
             .map(|id| make_clip(id, 4.0, 1_700_000_000, Some(utc_secs(1_700_000_000))))
             .collect();
 
-        let mut rules = CutRules::default();
-        rules.seed = 123_456_789;
+        let rules = CutRules {
+            seed: 123_456_789,
+            ..Default::default()
+        };
         let timeline = TimelineSettings::default();
 
         let plan_a = generate_cut_plan_from_parts(&clips, &rules, &timeline).expect("plan a");
@@ -587,7 +599,7 @@ mod tests {
             ..TimelineSettings::default()
         };
         assert!(matches!(
-            generate_cut_plan_from_parts(&[clip.clone()], &rules, &zero_num),
+            generate_cut_plan_from_parts(std::slice::from_ref(&clip), &rules, &zero_num),
             Err(CutError::InvalidTime(_))
         ));
 

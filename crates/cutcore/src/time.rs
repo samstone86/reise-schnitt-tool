@@ -129,6 +129,7 @@ impl RationalTime {
     }
 
     /// Exact rational addition (`self + rhs`), reduced by GCD.
+    #[allow(clippy::should_implement_trait)]
     pub fn add(self, rhs: Self) -> Result<Self> {
         if self.den == 0 || rhs.den == 0 {
             return Err(CutError::InvalidTime(
@@ -163,6 +164,7 @@ impl RationalTime {
     }
 
     /// Exact rational subtraction (`self - rhs`), reduced by GCD.
+    #[allow(clippy::should_implement_trait)]
     pub fn sub(self, rhs: Self) -> Result<Self> {
         if rhs.den == 0 {
             return Err(CutError::InvalidTime(

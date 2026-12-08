@@ -14,3 +14,4 @@
 ### Fixed
 - Apply rustfmt formatting across Rust workspace to satisfy CI formatting checks
 - Fix byte iteration in FNV-1a clip hash and remove unused workspace dependency `anyhow`
+- Resolve all Clippy warnings across `cutcore` library and tests

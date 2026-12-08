@@ -535,6 +535,7 @@ mod tests {
     use crate::fcpxml::export::{build_passthrough_cut_plan, export_fcpxml, export_fcpxml_to_file};
     use crate::models::{Clip, ClipDecision, CutEntry, MediaMetadata, Orientation};
 
+    #[allow(clippy::too_many_arguments)]
     fn make_clip(
         id: &str,
         path: &str,

@@ -237,8 +237,10 @@ mod tests {
         assert_eq!(compute_clip_gain_db(&muted, full_range(), &rules), None);
 
         // enabled == false
-        let mut disabled_rules = AudioNormalizationRules::default();
-        disabled_rules.enabled = false;
+        let disabled_rules = AudioNormalizationRules {
+            enabled: false,
+            ..Default::default()
+        };
         let normal = make_clip(true, vec![make_window(0.0, 4.0, Some(-24.0))], Some(-24.0));
         assert_eq!(
             compute_clip_gain_db(&normal, full_range(), &disabled_rules),
