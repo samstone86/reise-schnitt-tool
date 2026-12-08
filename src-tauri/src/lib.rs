@@ -6,14 +6,21 @@
 
 pub mod sidecar;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::UNIX_EPOCH;
 
-use cutcore::models::{CutRules, ProjectFile, TimelineSettings};
+use cutcore::fcpxml::{
+    build_passthrough_cut_plan, export_fcpxml_to_file, import_fcpxml_file, ImportedClipRef,
+};
+use cutcore::models::{
+    Clip, ClipDecision, CutRules, ImportSource, ProjectFile, SortOrder, TimelineSettings,
+};
 use cutcore::project_store;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Mutex;
 use tracing::{error, info, warn};
 use tracing_appender::non_blocking::WorkerGuard;
@@ -258,6 +265,174 @@ async fn update_timeline_settings(
     Ok(project.clone())
 }
 
+/// German error message returned when a command requires an active project.
+const NO_PROJECT_ERROR: &str =
+    "Kein Projekt geöffnet. Bitte legen Sie zuerst ein Projekt an oder öffnen Sie ein bestehendes.";
+
+/// Converts an [`ImportedClipRef`] from an FCPXML timeline into a project [`Clip`].
+fn clip_from_imported_ref(clip_ref: ImportedClipRef, idx: usize) -> Clip {
+    let (file_size, modified_unix_secs, probe_error) = match std::fs::metadata(&clip_ref.source_path)
+    {
+        Ok(meta) => {
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|ts| ts.duration_since(UNIX_EPOCH).ok())
+                .map(|dur| dur.as_secs() as i64)
+                .unwrap_or(0);
+            (meta.len(), modified, None)
+        }
+        Err(_) => (0, 0, Some("Datei nicht gefunden".to_string())),
+    };
+
+    Clip {
+        id: format!("clip-{:04}", idx + 1),
+        source_path: clip_ref.source_path,
+        file_size,
+        modified_unix_secs,
+        metadata: None,
+        thumbnails: Vec::new(),
+        analysis: None,
+        decision: ClipDecision::Keep,
+        user_overridden: false,
+        rejection_reasons: Vec::new(),
+        timeline_index: Some(clip_ref.timeline_index),
+        source_bounds: clip_ref.source_bounds,
+        probe_error,
+    }
+}
+
+/// Imports a DaVinci Resolve FCPXML timeline into the currently open project.
+#[tauri::command]
+async fn import_fcpxml(
+    fcpxml_path: String,
+    state: State<'_, AppState>,
+) -> Result<ProjectFile, String> {
+    let trimmed_path = fcpxml_path.trim();
+    if trimmed_path.is_empty() {
+        return Err("Bitte wählen Sie eine FCPXML-Datei aus.".to_string());
+    }
+
+    let mut guard = state.project.lock().await;
+    let Some(project) = guard.as_mut() else {
+        return Err(NO_PROJECT_ERROR.to_string());
+    };
+
+    let path = PathBuf::from(trimmed_path);
+    let imported = import_fcpxml_file(&path).map_err(|err| {
+        error!(error = %err, path = %path.display(), "Failed to import FCPXML");
+        format!("FCPXML-Datei konnte nicht importiert werden: {err}")
+    })?;
+
+    for warning in &imported.warnings {
+        warn!(path = %path.display(), warning = %warning, "FCPXML import warning");
+    }
+
+    let source = ImportSource::Fcpxml { path: path.clone() };
+    if !project.import_sources.contains(&source) {
+        project.import_sources.push(source);
+    }
+
+    project.timeline = imported.timeline_settings;
+    project.rules.sort_order = SortOrder::TimelineOrder;
+    project.clips = imported
+        .clips
+        .into_iter()
+        .enumerate()
+        .map(|(idx, clip_ref)| clip_from_imported_ref(clip_ref, idx))
+        .collect();
+    project.last_cut_plan = None;
+
+    project_store::save_project(project).map_err(|err| {
+        error!(error = %err, dir = %project.project_dir.display(), "Failed to save project after FCPXML import");
+        format!("Projekt konnte nach dem FCPXML-Import nicht gespeichert werden: {err}")
+    })?;
+
+    info!(
+        name = %project.name,
+        path = %path.display(),
+        clips = project.clips.len(),
+        fcpxml_version = %imported.fcpxml_version,
+        "Imported FCPXML timeline"
+    );
+
+    Ok(project.clone())
+}
+
+/// Exports the active project's cut plan (or a passthrough plan) as FCPXML to `output_path`.
+#[tauri::command]
+async fn export_fcpxml(
+    output_path: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let trimmed_output = output_path.trim();
+    if trimmed_output.is_empty() {
+        return Err("Bitte wählen Sie einen Speicherort für die FCPXML-Datei aus.".to_string());
+    }
+
+    let mut guard = state.project.lock().await;
+    let Some(project) = guard.as_mut() else {
+        return Err(NO_PROJECT_ERROR.to_string());
+    };
+
+    let plan = match project.last_cut_plan.clone() {
+        Some(existing) => existing,
+        None => build_passthrough_cut_plan(&project.clips, &project.timeline, project.rules.seed),
+    };
+
+    if plan.entries.is_empty() {
+        return Err(
+            "Der Schnittplan enthält keine Clips zum Exportieren. Bitte importieren Sie zuerst Medien oder aktivieren Sie mindestens einen Clip."
+                .to_string(),
+        );
+    }
+
+    let out_path = PathBuf::from(trimmed_output);
+    export_fcpxml_to_file(
+        &out_path,
+        &project.name,
+        &project.timeline,
+        &plan,
+        &project.clips,
+    )
+    .map_err(|err| {
+        error!(error = %err, path = %out_path.display(), "Failed to export FCPXML");
+        format!("FCPXML-Datei konnte nicht exportiert werden: {err}")
+    })?;
+
+    project.last_cut_plan = Some(plan);
+    project_store::save_project(project).map_err(|err| {
+        error!(error = %err, dir = %project.project_dir.display(), "Failed to save project after FCPXML export");
+        format!("Projekt konnte nach dem FCPXML-Export nicht gespeichert werden: {err}")
+    })?;
+
+    info!(
+        name = %project.name,
+        path = %out_path.display(),
+        "Exported FCPXML timeline"
+    );
+
+    Ok(trimmed_output.to_string())
+}
+
+/// Reveals a file or folder in the operating system's file manager.
+#[tauri::command]
+async fn reveal_in_folder(path: String, app: AppHandle) -> Result<(), String> {
+    let trimmed_path = path.trim();
+    if trimmed_path.is_empty() {
+        return Err("Es wurde kein gültiger Dateipfad angegeben.".to_string());
+    }
+
+    app.opener()
+        .reveal_item_in_dir(Path::new(trimmed_path))
+        .map_err(|err| {
+            error!(error = %err, path = %trimmed_path, "Failed to reveal item in folder");
+            format!("Datei konnte nicht im Ordner angezeigt werden: {err}")
+        })?;
+
+    Ok(())
+}
+
 /// Signals cancellation to any currently running background job.
 #[tauri::command]
 async fn cancel_current_job(state: State<'_, AppState>) -> Result<(), String> {
@@ -304,6 +479,9 @@ pub fn run() {
             get_project_state,
             update_cut_rules,
             update_timeline_settings,
+            import_fcpxml,
+            export_fcpxml,
+            reveal_in_folder,
             cancel_current_job,
             get_app_info,
         ])

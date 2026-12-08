@@ -1,18 +1,29 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useProjectStore } from '@/stores/projectStore';
-import { formatIpcError, pickFolder } from '@/services/tauri';
+import { formatIpcError, pickFcpxmlFile, pickFolder } from '@/services/tauri';
 
 const store = useProjectStore();
 
 const newProjectName = ref('');
 const newProjectDir = ref('');
 const openProjectDir = ref('');
-const statusMessage = ref<string | null>(null);
+const localStatusMessage = ref<string | null>(null);
+
+const activeStatusMessage = computed(() => localStatusMessage.value ?? store.statusMessage);
+const importSources = computed(() => store.project?.importSources ?? []);
+const activeClipsCount = computed(
+  () => store.project?.clips.filter((clip) => clip.decision !== 'rejected').length ?? 0,
+);
+
+function dismissStatus(): void {
+  localStatusMessage.value = null;
+  store.clearStatus();
+}
 
 async function browseNewProjectDir(): Promise<void> {
   store.clearError();
-  statusMessage.value = null;
+  dismissStatus();
   try {
     const selected = await pickFolder('Ordner für neues Projekt wählen');
     if (selected) {
@@ -24,10 +35,10 @@ async function browseNewProjectDir(): Promise<void> {
 }
 
 async function handleCreateProject(): Promise<void> {
-  statusMessage.value = null;
+  dismissStatus();
   const ok = await store.createProject(newProjectName.value, newProjectDir.value);
   if (ok) {
-    statusMessage.value = `Projekt „${store.project?.name ?? ''}“ wurde erstellt.`;
+    localStatusMessage.value = `Projekt „${store.project?.name ?? ''}“ wurde erstellt.`;
     newProjectName.value = '';
     newProjectDir.value = '';
   }
@@ -35,7 +46,7 @@ async function handleCreateProject(): Promise<void> {
 
 async function browseOpenProjectDir(): Promise<void> {
   store.clearError();
-  statusMessage.value = null;
+  dismissStatus();
   try {
     const selected = await pickFolder('Bestehenden Projektordner wählen');
     if (selected) {
@@ -47,10 +58,23 @@ async function browseOpenProjectDir(): Promise<void> {
 }
 
 async function handleOpenProject(): Promise<void> {
-  statusMessage.value = null;
+  dismissStatus();
   const ok = await store.openProject(openProjectDir.value);
   if (ok) {
-    statusMessage.value = `Projekt „${store.project?.name ?? ''}“ wurde geöffnet.`;
+    localStatusMessage.value = `Projekt „${store.project?.name ?? ''}“ wurde geöffnet.`;
+  }
+}
+
+async function handleImportFcpxml(): Promise<void> {
+  store.clearError();
+  dismissStatus();
+  try {
+    const selected = await pickFcpxmlFile();
+    if (selected) {
+      await store.importFcpxml(selected);
+    }
+  } catch (err) {
+    store.setError(formatIpcError(err));
   }
 }
 </script>
@@ -65,14 +89,12 @@ async function handleOpenProject(): Promise<void> {
     </div>
 
     <div
-      v-if="statusMessage"
+      v-if="activeStatusMessage"
       role="alert"
       class="alert alert-success alert-soft sm:alert-horizontal"
     >
-      <span>{{ statusMessage }}</span>
-      <button type="button" class="btn btn-sm btn-ghost" @click="statusMessage = null">
-        Schließen
-      </button>
+      <span>{{ activeStatusMessage }}</span>
+      <button type="button" class="btn btn-sm btn-ghost" @click="dismissStatus">Schließen</button>
     </div>
 
     <section class="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -171,15 +193,18 @@ async function handleOpenProject(): Promise<void> {
 
     <!-- Aktives Projekt Übersicht -->
     <section v-if="store.project" class="card card-border bg-base-200">
-      <div class="card-body">
+      <div class="card-body space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 class="card-title">Aktives Projekt: {{ store.project.name }}</h2>
             <p class="text-sm text-base-content/70">{{ store.project.projectDir }}</p>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <span class="badge badge-soft">Schema v{{ store.project.schemaVersion }}</span>
-            <span class="badge badge-soft">{{ store.project.clips.length }} Clips</span>
+            <span class="badge badge-soft badge-primary">
+              {{ store.project.clips.length }} Clips ({{ activeClipsCount }} aktiv)
+            </span>
+            <span class="badge badge-soft">{{ importSources.length }} Quellen</span>
             <button
               type="button"
               class="btn btn-sm"
@@ -190,16 +215,44 @@ async function handleOpenProject(): Promise<void> {
             </button>
           </div>
         </div>
+
+        <div v-if="importSources.length > 0" class="space-y-2">
+          <h3 class="text-xs font-semibold uppercase tracking-wide text-base-content/60">
+            Importierte Quellen
+          </h3>
+          <ul class="list rounded-box border border-base-300 bg-base-100">
+            <li
+              v-for="(source, idx) in importSources"
+              :key="`${source.type}-${source.path}-${idx}`"
+              class="list-row items-center py-2.5"
+            >
+              <div>
+                <span
+                  class="badge badge-soft badge-sm"
+                  :class="source.type === 'fcpxml' ? 'badge-primary' : 'badge-info'"
+                >
+                  {{ source.type === 'fcpxml' ? 'FCPXML' : 'Ordner' }}
+                </span>
+              </div>
+              <div class="min-w-0 break-all font-mono text-xs text-base-content/80">
+                {{ source.path }}
+              </div>
+            </li>
+          </ul>
+        </div>
+        <p v-else class="text-xs text-base-content/60">
+          Noch keine Medienordner oder FCPXML-Timelines importiert.
+        </p>
       </div>
     </section>
 
-    <!-- Medien-Import Platzhalter für M2/M3 -->
+    <!-- Medien-Import -->
     <section class="grid grid-cols-1 gap-6 lg:grid-cols-2">
       <div class="card card-dash bg-base-200">
         <div class="card-body">
           <div class="flex items-center justify-between gap-2">
             <h3 class="card-title text-base">Ordner-Import (Rohmaterial)</h3>
-            <span class="badge badge-soft badge-info badge-sm">Ab Meilenstein 2</span>
+            <span class="badge badge-soft badge-info badge-sm">Ab Meilenstein 3</span>
           </div>
           <p class="text-sm text-base-content/70">
             Rekursiver Scan von Kamera-, Drohnen-, Smartphone- und Actioncam-Ordnern inkl.
@@ -211,18 +264,36 @@ async function handleOpenProject(): Promise<void> {
         </div>
       </div>
 
-      <div class="card card-dash bg-base-200">
+      <div class="card card-border bg-base-200">
         <div class="card-body">
           <div class="flex items-center justify-between gap-2">
-            <h3 class="card-title text-base">DaVinci Resolve FCPXML-Import</h3>
-            <span class="badge badge-soft badge-info badge-sm">Ab Meilenstein 2/3</span>
+            <h3 class="card-title text-base">Resolve-Timeline laden (FCPXML)</h3>
+            <span
+              class="badge badge-soft badge-sm"
+              :class="store.hasProject ? 'badge-success' : 'badge-ghost'"
+            >
+              {{ store.hasProject ? 'Bereit' : 'Projekt erforderlich' }}
+            </span>
           </div>
           <p class="text-sm text-base-content/70">
             Übernimmt eine vorsortierte Timeline aus DaVinci Resolve 21 Free inklusive
             Clip-Reihenfolge, gesetzter In/Out-Bereiche sowie Timeline-FPS und Auflösung.
           </p>
-          <div class="card-actions justify-end pt-2">
-            <button type="button" class="btn btn-sm" disabled>FCPXML importieren</button>
+          <div class="card-actions items-center justify-between pt-2">
+            <span v-if="!store.hasProject" class="text-xs text-base-content/60">
+              Bitte zuerst ein Projekt erstellen oder öffnen.
+            </span>
+            <span v-else class="text-xs text-base-content/60">
+              Unterstützt DaVinci Resolve FCPXML 1.9 / 1.10
+            </span>
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              :disabled="!store.hasProject || store.isBusy"
+              @click="handleImportFcpxml"
+            >
+              FCPXML importieren…
+            </button>
           </div>
         </div>
       </div>

@@ -470,43 +470,16 @@ impl Default for TimelineSettings {
 }
 
 /// Exact rational time (`num / den` seconds) for frame-accurate FCPXML timing.
+///
+/// Arithmetic, frame snapping, and FCPXML formatting/parsing methods are
+/// implemented in [`crate::time`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RationalTime {
     /// Numerator in timebase ticks.
     pub num: i64,
-    /// Denominator (timebase per second, must be non-zero for valid durations).
+    /// Denominator (timebase per second, must be positive for valid durations).
     pub den: i64,
-}
-
-impl RationalTime {
-    /// Creates a new [`RationalTime`] with the given numerator and denominator.
-    pub const fn new(num: i64, den: i64) -> Self {
-        Self { num, den }
-    }
-
-    /// Zero rational time (`0/1`).
-    pub const fn zero() -> Self {
-        Self { num: 0, den: 1 }
-    }
-
-    /// Converts this rational time to floating-point seconds, or `None` if `den == 0`.
-    pub fn to_secs(self) -> Option<f64> {
-        if self.den == 0 {
-            None
-        } else {
-            Some(self.num as f64 / self.den as f64)
-        }
-    }
-
-    /// Formats this rational time in FCPXML notation (e.g. `"0s"` or `"100/25s"`).
-    pub fn to_fcpxml_string(self) -> String {
-        if self.num == 0 {
-            "0s".to_string()
-        } else {
-            format!("{}/{}s", self.num, self.den)
-        }
-    }
 }
 
 /// A single trimmed clip placement inside a [`CutPlan`].

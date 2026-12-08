@@ -15,6 +15,7 @@ Cargo.lock
 # Project caches & OS files
 .cutcache/
 cold_place_resolve_15s/
+samples/
 .DS_Store
 Thumbs.db
 *.log

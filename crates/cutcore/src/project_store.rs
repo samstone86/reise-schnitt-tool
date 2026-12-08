@@ -229,7 +229,7 @@ fn sanitize_cache_id(clip_id: &str) -> String {
 
 /// Writes `bytes` to a unique temporary file in the target's parent directory,
 /// flushes to disk with `sync_all`, and atomically renames over `target`.
-fn atomic_write(target: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn atomic_write(target: &Path, bytes: &[u8]) -> Result<()> {
     let parent = target.parent().ok_or_else(|| {
         CutError::InvalidInput(format!(
             "Target path '{}' has no parent directory",
@@ -420,12 +420,12 @@ mod tests {
             created_at: now,
             seed: 42,
             timeline: TimelineSettings::default(),
-            total_duration: RationalTime::new(250, 25),
+            total_duration: RationalTime::new(250, 25).expect("valid total duration"),
             entries: vec![CutEntry {
                 clip_id: "clip-001".to_string(),
                 source_path: PathBuf::from("/footage/clip01.mp4"),
-                in_point: RationalTime::new(25, 25),
-                duration: RationalTime::new(250, 25),
+                in_point: RationalTime::new(25, 25).expect("valid in_point"),
+                duration: RationalTime::new(250, 25).expect("valid duration"),
                 timeline_offset: RationalTime::zero(),
                 gain_db: Some(2.5),
                 speech_protected: true,
@@ -574,8 +574,14 @@ mod tests {
         assert_eq!(Orientation::from_dimensions(1080, 1080, 90), Orientation::Square);
 
         assert_eq!(RationalTime::zero().to_fcpxml_string(), "0s");
-        assert_eq!(RationalTime::new(100, 25).to_fcpxml_string(), "100/25s");
-        assert_eq!(RationalTime::new(100, 25).to_secs(), Some(4.0));
-        assert_eq!(RationalTime::new(10, 0).to_secs(), None);
+        assert_eq!(
+            RationalTime::new(100, 25).expect("valid").to_fcpxml_string(),
+            "4/1s"
+        );
+        assert_eq!(
+            RationalTime::new(100, 25).expect("valid").to_secs(),
+            Some(4.0)
+        );
+        assert!(RationalTime::new(10, 0).is_err());
     }
 }

@@ -4,8 +4,11 @@
 //! analysis, trimming, and FCPXML engines can be tested and reused independently.
 
 pub mod error;
+pub mod fcpxml;
 pub mod models;
 pub mod project_store;
+pub mod time;
+pub mod url_codec;
 
 pub use error::{CutError, Result};
 pub use models::{

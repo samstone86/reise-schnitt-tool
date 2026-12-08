@@ -11,13 +11,16 @@ import type {
 import {
   cancelCurrentJobIpc,
   createProjectIpc,
+  exportFcpxmlIpc,
   FALLBACK_FFMPEG_LGPL_NOTICE,
   formatIpcError,
   getAppInfoIpc,
   getProjectStateIpc,
+  importFcpxmlIpc,
   isTauriRuntime,
   listenJobProgress,
   openProjectIpc,
+  revealInFolderIpc,
   saveProjectIpc,
   updateCutRulesIpc,
   updateTimelineSettingsIpc,
@@ -33,6 +36,8 @@ export const useProjectStore = defineStore('project', () => {
     sidecarAvailable: false,
   });
   const errorMessage = ref<string | null>(null);
+  const statusMessage = ref<string | null>(null);
+  const lastExportPath = ref<string | null>(null);
   const isBusy = ref<boolean>(false);
   const isTauri = ref<boolean>(isTauriRuntime());
 
@@ -42,6 +47,10 @@ export const useProjectStore = defineStore('project', () => {
 
   function clearError(): void {
     errorMessage.value = null;
+  }
+
+  function clearStatus(): void {
+    statusMessage.value = null;
   }
 
   function setError(message: string): void {
@@ -84,9 +93,11 @@ export const useProjectStore = defineStore('project', () => {
 
   async function createProject(name: string, projectDir: string): Promise<boolean> {
     clearError();
+    clearStatus();
     isBusy.value = true;
     try {
       project.value = await createProjectIpc(name, projectDir);
+      lastExportPath.value = null;
       return true;
     } catch (err) {
       errorMessage.value = formatIpcError(err);
@@ -98,9 +109,11 @@ export const useProjectStore = defineStore('project', () => {
 
   async function openProject(projectDir: string): Promise<boolean> {
     clearError();
+    clearStatus();
     isBusy.value = true;
     try {
       project.value = await openProjectIpc(projectDir);
+      lastExportPath.value = null;
       return true;
     } catch (err) {
       errorMessage.value = formatIpcError(err);
@@ -152,6 +165,51 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  async function importFcpxml(fcpxmlPath: string): Promise<boolean> {
+    clearError();
+    clearStatus();
+    isBusy.value = true;
+    try {
+      const updated = await importFcpxmlIpc(fcpxmlPath);
+      project.value = updated;
+      statusMessage.value = `FCPXML importiert: ${updated.clips.length} Clips im Projekt.`;
+      return true;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return false;
+    } finally {
+      isBusy.value = false;
+    }
+  }
+
+  async function exportFcpxml(outputPath: string): Promise<string | null> {
+    clearError();
+    clearStatus();
+    isBusy.value = true;
+    try {
+      const exportedPath = await exportFcpxmlIpc(outputPath);
+      lastExportPath.value = exportedPath;
+      statusMessage.value = `FCPXML erfolgreich exportiert: ${exportedPath}`;
+      return exportedPath;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return null;
+    } finally {
+      isBusy.value = false;
+    }
+  }
+
+  async function revealInFolder(path: string): Promise<boolean> {
+    clearError();
+    try {
+      await revealInFolderIpc(path);
+      return true;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return false;
+    }
+  }
+
   async function cancelJob(): Promise<void> {
     clearError();
     try {
@@ -167,12 +225,15 @@ export const useProjectStore = defineStore('project', () => {
     progress,
     appInfo,
     errorMessage,
+    statusMessage,
+    lastExportPath,
     isBusy,
     isTauri,
     hasProject,
     init,
     dispose,
     clearError,
+    clearStatus,
     setError,
     setActiveTab,
     createProject,
@@ -180,6 +241,9 @@ export const useProjectStore = defineStore('project', () => {
     saveProject,
     updateRules,
     updateTimeline,
+    importFcpxml,
+    exportFcpxml,
+    revealInFolder,
     cancelJob,
   };
 });

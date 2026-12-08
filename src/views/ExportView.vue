@@ -1,8 +1,66 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useProjectStore } from '@/stores/projectStore';
+import { formatIpcError, pickFcpxmlSavePath } from '@/services/tauri';
+import type { RationalTime } from '@/types/project';
+
+interface ExportPreviewRow {
+  key: string;
+  index: number;
+  fileName: string;
+  sourcePath: string;
+  inSecs: number;
+  outSecs: number;
+  durationSecs: number;
+  gainDb: number | null;
+  speechProtected: boolean;
+  endClickTrimmed: boolean;
+}
 
 const store = useProjectStore();
+
+function rationalToSecs(rt: RationalTime): number {
+  if (rt.den === 0) {
+    return 0;
+  }
+  return rt.num / rt.den;
+}
+
+function extractFileName(filePath: string): string {
+  const parts = filePath.split(/[/\\]/).filter((part) => part.length > 0);
+  return parts.length > 0 ? parts[parts.length - 1] : filePath;
+}
+
+function formatTimecode(totalSecs: number): string {
+  if (!Number.isFinite(totalSecs) || totalSecs < 0) {
+    return '00:00.0';
+  }
+  const hours = Math.floor(totalSecs / 3600);
+  const minutes = Math.floor((totalSecs % 3600) / 60);
+  const seconds = totalSecs % 60;
+  const secStr = seconds.toFixed(1).padStart(4, '0');
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${secStr}`;
+  }
+  return `${String(minutes).padStart(2, '0')}:${secStr}`;
+}
+
+function formatGainDb(gainDb: number | null): string {
+  if (gainDb === null) {
+    return '–';
+  }
+  const sign = gainDb >= 0 ? '+' : '';
+  return `${sign}${gainDb.toFixed(1)} dB`;
+}
+
+function buildDefaultExportFileName(projectName: string): string {
+  const sanitized = projectName
+    .trim()
+    .replace(/[<>:"/\\|?*]+/g, '-')
+    .replace(/\s+/g, '-');
+  const base = sanitized.length > 0 ? sanitized : 'timeline';
+  return `${base}.fcpxml`;
+}
 
 const fpsLabel = computed(() => {
   const tl = store.project?.timeline;
@@ -21,7 +79,93 @@ const resolutionLabel = computed(() => {
   return `${tl.width} × ${tl.height}`;
 });
 
-const planEntriesCount = computed(() => store.project?.lastCutPlan?.entries.length ?? 0);
+const usingCutPlan = computed(() => (store.project?.lastCutPlan?.entries.length ?? 0) > 0);
+
+const exportRows = computed<ExportPreviewRow[]>(() => {
+  const project = store.project;
+  if (!project) {
+    return [];
+  }
+
+  if (project.lastCutPlan && project.lastCutPlan.entries.length > 0) {
+    return project.lastCutPlan.entries.map((entry, idx) => {
+      const inSecs = rationalToSecs(entry.inPoint);
+      const durationSecs = rationalToSecs(entry.duration);
+      return {
+        key: `${entry.clipId}-${idx}`,
+        index: idx + 1,
+        fileName: extractFileName(entry.sourcePath),
+        sourcePath: entry.sourcePath,
+        inSecs,
+        outSecs: inSecs + durationSecs,
+        durationSecs,
+        gainDb: entry.gainDb,
+        speechProtected: entry.speechProtected,
+        endClickTrimmed: entry.endClickTrimmed,
+      };
+    });
+  }
+
+  const activeClips = project.clips
+    .filter((clip) => clip.decision !== 'rejected')
+    .slice()
+    .sort((a, b) => {
+      const aIdx = a.timelineIndex ?? Number.MAX_SAFE_INTEGER;
+      const bIdx = b.timelineIndex ?? Number.MAX_SAFE_INTEGER;
+      return aIdx - bIdx;
+    });
+
+  return activeClips.map((clip, idx) => {
+    const inSecs = clip.sourceBounds?.startSecs ?? 0;
+    const outSecs = clip.sourceBounds?.endSecs ?? clip.metadata?.durationSecs ?? inSecs;
+    const durationSecs = Math.max(0, outSecs - inSecs);
+    return {
+      key: `${clip.id}-${idx}`,
+      index: idx + 1,
+      fileName: extractFileName(clip.sourcePath),
+      sourcePath: clip.sourcePath,
+      inSecs,
+      outSecs,
+      durationSecs,
+      gainDb: null,
+      speechProtected: false,
+      endClickTrimmed: false,
+    };
+  });
+});
+
+const totalDurationSecs = computed(() => {
+  if (usingCutPlan.value && store.project?.lastCutPlan) {
+    return rationalToSecs(store.project.lastCutPlan.totalDuration);
+  }
+  return exportRows.value.reduce((sum, row) => sum + row.durationSecs, 0);
+});
+
+const canExport = computed(() => store.hasProject && exportRows.value.length > 0 && !store.isBusy);
+const canReveal = computed(() => store.lastExportPath !== null && !store.isBusy);
+
+async function handleExportFcpxml(): Promise<void> {
+  if (!store.project) {
+    return;
+  }
+  store.clearError();
+  try {
+    const defaultName = buildDefaultExportFileName(store.project.name);
+    const targetPath = await pickFcpxmlSavePath(defaultName);
+    if (targetPath) {
+      await store.exportFcpxml(targetPath);
+    }
+  } catch (err) {
+    store.setError(formatIpcError(err));
+  }
+}
+
+async function handleRevealExport(): Promise<void> {
+  if (!store.lastExportPath) {
+    return;
+  }
+  await store.revealInFolder(store.lastExportPath);
+}
 </script>
 
 <template>
@@ -49,13 +193,37 @@ const planEntriesCount = computed(() => store.project?.lastCutPlan?.entries.leng
       </div>
 
       <div class="stat">
-        <div class="stat-title">Schnittplan</div>
-        <div class="stat-value text-xl">{{ planEntriesCount }} Clips</div>
+        <div class="stat-title">Export-Umfang</div>
+        <div class="stat-value text-xl">{{ exportRows.length }} Clips</div>
         <div class="stat-desc">
-          {{ store.project?.lastCutPlan ? 'Bereit für Export' : 'Noch kein Schnittplan erstellt' }}
+          Gesamtdauer {{ formatTimecode(totalDurationSecs) }} ·
+          {{
+            usingCutPlan
+              ? 'Schnittplan'
+              : exportRows.length > 0
+                ? 'Aktive Clips'
+                : 'Keine Clips vorhanden'
+          }}
         </div>
       </div>
     </section>
+
+    <!-- Erfolgs-Banner nach FCPXML-Export -->
+    <div
+      v-if="store.lastExportPath"
+      role="alert"
+      class="alert alert-success alert-soft sm:alert-horizontal"
+    >
+      <div class="min-w-0">
+        <div class="font-semibold">FCPXML erfolgreich exportiert</div>
+        <div class="break-all font-mono text-xs opacity-80">{{ store.lastExportPath }}</div>
+      </div>
+      <div class="flex shrink-0 flex-wrap gap-2">
+        <button type="button" class="btn btn-sm" :disabled="!canReveal" @click="handleRevealExport">
+          Im Ordner anzeigen
+        </button>
+      </div>
+    </div>
 
     <!-- Export-Aktionen & Vorschau-Liste -->
     <section class="card card-border bg-base-200">
@@ -70,18 +238,83 @@ const planEntriesCount = computed(() => store.project?.lastCutPlan?.entries.leng
             </p>
           </div>
           <div class="flex flex-wrap gap-2">
-            <button type="button" class="btn btn-primary" disabled>FCPXML exportieren</button>
-            <button type="button" class="btn" disabled>Im Ordner anzeigen</button>
+            <button
+              type="button"
+              class="btn btn-primary"
+              :disabled="!canExport"
+              @click="handleExportFcpxml"
+            >
+              FCPXML exportieren
+            </button>
+            <button type="button" class="btn" :disabled="!canReveal" @click="handleRevealExport">
+              Im Ordner anzeigen
+            </button>
           </div>
         </div>
 
-        <div class="card card-dash bg-base-100">
+        <div
+          v-if="exportRows.length > 0"
+          class="overflow-x-auto rounded-box border border-base-300 bg-base-100"
+        >
+          <table class="table table-zebra table-sm">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Quelldatei</th>
+                <th class="text-right">In</th>
+                <th class="text-right">Out</th>
+                <th class="text-right">Länge</th>
+                <th class="text-right">Pegel</th>
+                <th>Hinweise</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in exportRows" :key="row.key">
+                <th class="font-mono text-xs text-base-content/60">{{ row.index }}</th>
+                <td>
+                  <div class="font-medium">{{ row.fileName }}</div>
+                  <div
+                    class="max-w-md truncate text-xs text-base-content/60"
+                    :title="row.sourcePath"
+                  >
+                    {{ row.sourcePath }}
+                  </div>
+                </td>
+                <td class="text-right font-mono text-xs">{{ formatTimecode(row.inSecs) }}</td>
+                <td class="text-right font-mono text-xs">{{ formatTimecode(row.outSecs) }}</td>
+                <td class="text-right font-mono text-xs">{{ formatTimecode(row.durationSecs) }}</td>
+                <td class="text-right font-mono text-xs">{{ formatGainDb(row.gainDb) }}</td>
+                <td>
+                  <div class="flex flex-wrap gap-1">
+                    <span v-if="row.speechProtected" class="badge badge-soft badge-info badge-xs">
+                      Sprachschutz
+                    </span>
+                    <span
+                      v-if="row.endClickTrimmed"
+                      class="badge badge-soft badge-warning badge-xs"
+                    >
+                      Klick entfernt
+                    </span>
+                    <span
+                      v-if="!row.speechProtected && !row.endClickTrimmed"
+                      class="text-xs text-base-content/50"
+                    >
+                      –
+                    </span>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div v-else class="card card-dash bg-base-100">
           <div class="card-body items-center py-12 text-center">
-            <span class="badge badge-soft badge-info mb-1">Ab Meilenstein 2 / 6</span>
-            <h3 class="text-base font-semibold">Noch keine Schnittplan-Einträge vorhanden</h3>
+            <h3 class="text-base font-semibold">Noch keine exportierbaren Clips vorhanden</h3>
             <p class="max-w-md text-sm text-base-content/70">
-              Sobald ein Schnittplan berechnet wurde, werden hier alle übernommenen Clips mit
-              In/Out-Punkten, Dauer, Sprachschutz- und Pegel-Hinweisen aufgelistet.
+              Importiere zuerst eine DaVinci-Resolve-Timeline (FCPXML) im Tab „1. Projekt &amp;
+              Import“ oder erstelle einen Schnittplan. Danach erscheinen hier alle übernommenen
+              Clips mit In/Out-Punkten, Dauer und Pegel-Hinweisen.
             </p>
           </div>
         </div>

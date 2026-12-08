@@ -52,6 +52,22 @@ pub enum CutError {
     /// Generic invalid domain input.
     #[error("Invalid input: {0}")]
     InvalidInput(String),
+
+    /// Failed to parse an FCPXML document.
+    #[error("FCPXML parse error: {0}")]
+    FcpxmlParse(String),
+
+    /// Failed to export an FCPXML document.
+    #[error("FCPXML export error: {0}")]
+    FcpxmlExport(String),
+
+    /// Invalid rational time value or string representation.
+    #[error("Invalid time: {0}")]
+    InvalidTime(String),
+
+    /// Invalid `file://` URL or filesystem path for URL conversion.
+    #[error("Invalid URL: {0}")]
+    InvalidUrl(String),
 }
 
 impl CutError {

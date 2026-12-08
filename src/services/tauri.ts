@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import type {
   AppInfo,
   CutRules,
@@ -59,6 +59,56 @@ export async function pickFolder(title: string): Promise<string | null> {
     return selected;
   }
   return null;
+}
+
+/**
+ * Opens a native file selection dialog for DaVinci Resolve FCPXML files.
+ */
+export async function pickFcpxmlFile(): Promise<string | null> {
+  assertTauriRuntime();
+  const selected = await openDialog({
+    directory: false,
+    multiple: false,
+    title: 'DaVinci Resolve FCPXML auswählen',
+    filters: [{ name: 'FCPXML', extensions: ['fcpxml'] }],
+  });
+
+  if (typeof selected === 'string') {
+    return selected;
+  }
+  return null;
+}
+
+/**
+ * Opens a native save dialog for exporting an FCPXML file.
+ */
+export async function pickFcpxmlSavePath(defaultName: string): Promise<string | null> {
+  assertTauriRuntime();
+  const selected = await saveDialog({
+    title: 'FCPXML exportieren',
+    defaultPath: defaultName,
+    filters: [{ name: 'FCPXML', extensions: ['fcpxml'] }],
+  });
+
+  if (typeof selected === 'string' && selected.trim().length > 0) {
+    return selected;
+  }
+  return null;
+}
+
+export async function importFcpxmlIpc(fcpxmlPath: string): Promise<ProjectFile> {
+  assertTauriRuntime();
+  return invoke<ProjectFile>('import_fcpxml', { fcpxmlPath });
+}
+
+export async function exportFcpxmlIpc(outputPath: string): Promise<string> {
+  assertTauriRuntime();
+  return invoke<string>('export_fcpxml', { outputPath });
+}
+
+export async function revealInFolderIpc(path: string): Promise<void> {
+  assertTauriRuntime();
+  await invoke<void>('reveal_in_folder', { path });
 }
 
 export async function createProjectIpc(name: string, projectDir: string): Promise<ProjectFile> {
