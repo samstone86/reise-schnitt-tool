@@ -6,6 +6,7 @@
 
 pub mod sidecar;
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -14,10 +15,13 @@ use std::time::UNIX_EPOCH;
 use cutcore::fcpxml::{
     build_passthrough_cut_plan, export_fcpxml_to_file, import_fcpxml_file, ImportedClipRef,
 };
+use cutcore::import::{detect_dominant_timeline_settings, scan_folders_recursive};
 use cutcore::models::{
     Clip, ClipDecision, CutRules, ImportSource, ProjectFile, SortOrder, TimelineSettings,
 };
+use cutcore::pipeline::{probe_and_thumbnail_clips, ProbeProgress};
 use cutcore::project_store;
+use cutcore::thumbnails::{are_thumbnails_valid, DEFAULT_THUMBNAIL_COUNT};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -269,10 +273,9 @@ async fn update_timeline_settings(
 const NO_PROJECT_ERROR: &str =
     "Kein Projekt geöffnet. Bitte legen Sie zuerst ein Projekt an oder öffnen Sie ein bestehendes.";
 
-/// Converts an [`ImportedClipRef`] from an FCPXML timeline into a project [`Clip`].
-fn clip_from_imported_ref(clip_ref: ImportedClipRef, idx: usize) -> Clip {
-    let (file_size, modified_unix_secs, probe_error) = match std::fs::metadata(&clip_ref.source_path)
-    {
+/// Reads filesystem size and modification timestamp for a media file path.
+fn read_file_stat(path: &Path) -> (u64, i64, Option<String>) {
+    match std::fs::metadata(path) {
         Ok(meta) => {
             let modified = meta
                 .modified()
@@ -283,7 +286,37 @@ fn clip_from_imported_ref(clip_ref: ImportedClipRef, idx: usize) -> Clip {
             (meta.len(), modified, None)
         }
         Err(_) => (0, 0, Some("Datei nicht gefunden".to_string())),
-    };
+    }
+}
+
+/// Generates the next unused clip identifier (`clip-0001`, `clip-0002`, ...).
+fn allocate_clip_id(used_ids: &mut HashSet<String>, next_counter: &mut usize) -> String {
+    loop {
+        let candidate = format!("clip-{:04}", *next_counter);
+        *next_counter += 1;
+        if used_ids.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+}
+
+/// Converts a [`ProbeProgress`] update into a [`JobProgressEvent`] and emits it to the frontend.
+fn emit_probing_progress(app: &AppHandle, progress: ProbeProgress) {
+    emit_job_progress(
+        app,
+        &JobProgressEvent {
+            job_type: "probing".to_string(),
+            done: progress.done,
+            total: progress.total,
+            current_file: progress.current_file,
+            cancelled: progress.cancelled,
+        },
+    );
+}
+
+/// Converts an [`ImportedClipRef`] from an FCPXML timeline into a project [`Clip`].
+fn clip_from_imported_ref(clip_ref: ImportedClipRef, idx: usize) -> Clip {
+    let (file_size, modified_unix_secs, probe_error) = read_file_stat(&clip_ref.source_path);
 
     Clip {
         id: format!("clip-{:04}", idx + 1),
@@ -300,6 +333,285 @@ fn clip_from_imported_ref(clip_ref: ImportedClipRef, idx: usize) -> Clip {
         source_bounds: clip_ref.source_bounds,
         probe_error,
     }
+}
+
+/// Recursively imports media files from one or more folders, probes metadata and
+/// generates hover thumbnails in parallel, and persists the updated project.
+#[tauri::command]
+async fn import_folders(
+    folder_paths: Vec<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ProjectFile, String> {
+    let folders: Vec<PathBuf> = folder_paths
+        .into_iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .collect();
+
+    if folders.is_empty() {
+        return Err("Bitte wählen Sie mindestens einen Ordner zum Importieren aus.".to_string());
+    }
+
+    let (ffmpeg_bin, ffprobe_bin) = sidecar::resolve_ffmpeg_binaries(&app)?;
+
+    let (project_dir, existing_paths, mut used_ids, had_zero_clips) = {
+        let guard = state.project.lock().await;
+        let Some(project) = guard.as_ref() else {
+            return Err(NO_PROJECT_ERROR.to_string());
+        };
+        let paths: HashSet<PathBuf> = project
+            .clips
+            .iter()
+            .map(|c| c.source_path.clone())
+            .collect();
+        let ids: HashSet<String> = project.clips.iter().map(|c| c.id.clone()).collect();
+        (
+            project.project_dir.clone(),
+            paths,
+            ids,
+            project.clips.is_empty(),
+        )
+    };
+
+    state.reset_cancel();
+    let cancel_flag = Arc::clone(&state.cancel_flag);
+    let folders_for_scan = folders.clone();
+    let app_handle = app.clone();
+
+    let (new_clips, cancelled) = tokio::task::spawn_blocking(move || {
+        let (scanned_paths, warnings) = scan_folders_recursive(&folders_for_scan);
+        for warning in warnings {
+            warn!(warning = %warning, "Folder scan warning");
+        }
+
+        let mut next_counter = used_ids.len() + 1;
+        let mut clips: Vec<Clip> = scanned_paths
+            .into_iter()
+            .filter(|path| !existing_paths.contains(path))
+            .map(|source_path| {
+                let (file_size, modified_unix_secs, probe_error) = read_file_stat(&source_path);
+                let id = allocate_clip_id(&mut used_ids, &mut next_counter);
+                Clip {
+                    id,
+                    source_path,
+                    file_size,
+                    modified_unix_secs,
+                    metadata: None,
+                    thumbnails: Vec::new(),
+                    analysis: None,
+                    decision: ClipDecision::Keep,
+                    user_overridden: false,
+                    rejection_reasons: Vec::new(),
+                    timeline_index: None,
+                    source_bounds: None,
+                    probe_error,
+                }
+            })
+            .collect();
+
+        let cancelled = if clips.is_empty() {
+            false
+        } else {
+            probe_and_thumbnail_clips(
+                &project_dir,
+                &mut clips,
+                &ffprobe_bin,
+                &ffmpeg_bin,
+                &cancel_flag,
+                |progress| emit_probing_progress(&app_handle, progress),
+            )
+        };
+
+        (clips, cancelled)
+    })
+    .await
+    .map_err(|err| {
+        error!(error = %err, "Background folder import task failed");
+        format!("Ordnerimport wurde unerwartet unterbrochen: {err}")
+    })?;
+
+    let mut guard = state.project.lock().await;
+    let Some(project) = guard.as_mut() else {
+        return Err(NO_PROJECT_ERROR.to_string());
+    };
+
+    for folder in folders {
+        let source = ImportSource::Folder { path: folder };
+        if !project.import_sources.contains(&source) {
+            project.import_sources.push(source);
+        }
+    }
+
+    let current_paths: HashSet<PathBuf> = project
+        .clips
+        .iter()
+        .map(|c| c.source_path.clone())
+        .collect();
+    let mut added_count = 0usize;
+    for clip in new_clips {
+        if !current_paths.contains(&clip.source_path) {
+            project.clips.push(clip);
+            added_count += 1;
+        }
+    }
+
+    if had_zero_clips && !project.clips.is_empty() {
+        project.timeline = detect_dominant_timeline_settings(&project.clips);
+    }
+
+    if added_count > 0 {
+        project.last_cut_plan = None;
+    }
+
+    project_store::save_project(project).map_err(|err| {
+        error!(error = %err, dir = %project.project_dir.display(), "Failed to save project after folder import");
+        format!("Projekt konnte nach dem Ordnerimport nicht gespeichert werden: {err}")
+    })?;
+
+    info!(
+        name = %project.name,
+        added_clips = added_count,
+        total_clips = project.clips.len(),
+        cancelled,
+        "Completed folder import"
+    );
+
+    Ok(project.clone())
+}
+
+/// Probes metadata and generates thumbnails for any clips in the open project
+/// that are missing `metadata` or `thumbnails`.
+#[tauri::command]
+async fn probe_missing_clips(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ProjectFile, String> {
+    let (ffmpeg_bin, ffprobe_bin) = sidecar::resolve_ffmpeg_binaries(&app)?;
+
+    let (project_dir, mut clips_to_probe) = {
+        let guard = state.project.lock().await;
+        let Some(project) = guard.as_ref() else {
+            return Err(NO_PROJECT_ERROR.to_string());
+        };
+
+        let missing: Vec<Clip> = project
+            .clips
+            .iter()
+            .filter(|c| {
+                c.metadata.is_none() || !are_thumbnails_valid(&c.thumbnails, DEFAULT_THUMBNAIL_COUNT)
+            })
+            .cloned()
+            .collect();
+
+        if missing.is_empty() {
+            return Ok(project.clone());
+        }
+
+        (project.project_dir.clone(), missing)
+    };
+
+    state.reset_cancel();
+    let cancel_flag = Arc::clone(&state.cancel_flag);
+    let app_handle = app.clone();
+
+    let (probed_clips, cancelled) = tokio::task::spawn_blocking(move || {
+        for clip in &mut clips_to_probe {
+            let (file_size, modified_unix_secs, stat_err) = read_file_stat(&clip.source_path);
+            if stat_err.is_none() {
+                clip.file_size = file_size;
+                clip.modified_unix_secs = modified_unix_secs;
+                clip.probe_error = None;
+            }
+        }
+
+        let cancelled = probe_and_thumbnail_clips(
+            &project_dir,
+            &mut clips_to_probe,
+            &ffprobe_bin,
+            &ffmpeg_bin,
+            &cancel_flag,
+            |progress| emit_probing_progress(&app_handle, progress),
+        );
+
+        (clips_to_probe, cancelled)
+    })
+    .await
+    .map_err(|err| {
+        error!(error = %err, "Background probe_missing_clips task failed");
+        format!("Analyse der fehlenden Clips wurde unerwartet unterbrochen: {err}")
+    })?;
+
+    let probed_by_id: HashMap<String, Clip> = probed_clips
+        .into_iter()
+        .map(|clip| (clip.id.clone(), clip))
+        .collect();
+
+    let mut guard = state.project.lock().await;
+    let Some(project) = guard.as_mut() else {
+        return Err(NO_PROJECT_ERROR.to_string());
+    };
+
+    for clip in &mut project.clips {
+        if let Some(updated) = probed_by_id.get(&clip.id) {
+            clip.file_size = updated.file_size;
+            clip.modified_unix_secs = updated.modified_unix_secs;
+            clip.metadata = updated.metadata.clone();
+            clip.thumbnails = updated.thumbnails.clone();
+            clip.probe_error = updated.probe_error.clone();
+        }
+    }
+
+    project_store::save_project(project).map_err(|err| {
+        error!(error = %err, dir = %project.project_dir.display(), "Failed to save project after probing missing clips");
+        format!("Projekt konnte nach dem Laden der Metadaten nicht gespeichert werden: {err}")
+    })?;
+
+    info!(
+        name = %project.name,
+        probed_count = probed_by_id.len(),
+        cancelled,
+        "Completed probing missing clips"
+    );
+
+    Ok(project.clone())
+}
+
+/// Updates a clip's review decision, marks it as user-overridden, persists the project,
+/// and returns the updated project state.
+#[tauri::command]
+async fn set_clip_decision(
+    clip_id: String,
+    decision: ClipDecision,
+    state: State<'_, AppState>,
+) -> Result<ProjectFile, String> {
+    let trimmed_id = clip_id.trim();
+    if trimmed_id.is_empty() {
+        return Err("Es wurde keine gültige Clip-ID angegeben.".to_string());
+    }
+
+    let mut guard = state.project.lock().await;
+    let Some(project) = guard.as_mut() else {
+        return Err(NO_PROJECT_ERROR.to_string());
+    };
+
+    let Some(clip) = project.clips.iter_mut().find(|c| c.id == trimmed_id) else {
+        return Err(format!(
+            "Clip mit der ID '{trimmed_id}' wurde im aktuellen Projekt nicht gefunden."
+        ));
+    };
+
+    clip.decision = decision;
+    clip.user_overridden = true;
+
+    project_store::save_project(project).map_err(|err| {
+        error!(error = %err, clip_id = %trimmed_id, "Failed to save clip decision");
+        format!("Clip-Entscheidung konnte nicht gespeichert werden: {err}")
+    })?;
+
+    info!(name = %project.name, clip_id = %trimmed_id, ?decision, "Updated clip decision");
+    Ok(project.clone())
 }
 
 /// Imports a DaVinci Resolve FCPXML timeline into the currently open project.
@@ -479,6 +791,9 @@ pub fn run() {
             get_project_state,
             update_cut_rules,
             update_timeline_settings,
+            import_folders,
+            probe_missing_clips,
+            set_clip_decision,
             import_fcpxml,
             export_fcpxml,
             reveal_in_folder,

@@ -5,8 +5,12 @@
 
 pub mod error;
 pub mod fcpxml;
+pub mod import;
 pub mod models;
+pub mod pipeline;
+pub mod probe;
 pub mod project_store;
+pub mod thumbnails;
 pub mod time;
 pub mod url_codec;
 
@@ -17,3 +21,4 @@ pub use models::{
     RationalTime, RejectionReason, SortOrder, TimeRange, TimeWindowMetrics, TimelineSettings,
     TrimMode, CURRENT_SCHEMA_VERSION,
 };
+pub use pipeline::ProbeProgress;

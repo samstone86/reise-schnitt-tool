@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useProjectStore } from '@/stores/projectStore';
-import { formatIpcError, pickFcpxmlFile, pickFolder } from '@/services/tauri';
+import { formatIpcError, pickFcpxmlFile, pickFolder, pickFolders } from '@/services/tauri';
 
 const store = useProjectStore();
 
@@ -15,6 +15,11 @@ const importSources = computed(() => store.project?.importSources ?? []);
 const activeClipsCount = computed(
   () => store.project?.clips.filter((clip) => clip.decision !== 'rejected').length ?? 0,
 );
+
+function getFileName(filePath: string): string {
+  const parts = filePath.split(/[/\\]/);
+  return parts[parts.length - 1] || filePath;
+}
 
 function dismissStatus(): void {
   localStatusMessage.value = null;
@@ -76,6 +81,24 @@ async function handleImportFcpxml(): Promise<void> {
   } catch (err) {
     store.setError(formatIpcError(err));
   }
+}
+
+async function handleImportFolders(): Promise<void> {
+  store.clearError();
+  dismissStatus();
+  try {
+    const selected = await pickFolders('Medienordner zum Importieren wählen');
+    if (selected.length > 0) {
+      await store.importFolders(selected);
+    }
+  } catch (err) {
+    store.setError(formatIpcError(err));
+  }
+}
+
+async function handleProbeMissingClips(): Promise<void> {
+  dismissStatus();
+  await store.probeMissingClips();
 }
 </script>
 
@@ -243,23 +266,99 @@ async function handleImportFcpxml(): Promise<void> {
         <p v-else class="text-xs text-base-content/60">
           Noch keine Medienordner oder FCPXML-Timelines importiert.
         </p>
+
+        <!-- Fehlende Metadaten & Vorschaubilder nachladen -->
+        <div
+          v-if="store.unprobedClipCount > 0"
+          role="alert"
+          class="alert alert-info alert-soft sm:alert-horizontal"
+        >
+          <span>
+            Für {{ store.unprobedClipCount }}
+            {{ store.unprobedClipCount === 1 ? 'Clip fehlen' : 'Clips fehlen' }} noch
+            FFprobe-Metadaten oder Vorschaubilder.
+          </span>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm shrink-0"
+            :disabled="store.isBusy"
+            @click="handleProbeMissingClips"
+          >
+            Metadaten &amp; Vorschaubilder laden ({{ store.unprobedClipCount }} Clips)
+          </button>
+        </div>
+
+        <!-- Einklappbare Warnung bei übersprungenen/defekten Dateien -->
+        <details
+          v-if="store.probeErrorClips.length > 0"
+          class="collapse collapse-arrow border border-warning/40 bg-warning/10"
+        >
+          <summary class="collapse-title text-sm font-medium text-warning">
+            {{ store.probeErrorClips.length }}
+            {{
+              store.probeErrorClips.length === 1
+                ? 'Datei konnte nicht verarbeitet werden'
+                : 'Dateien konnten nicht verarbeitet werden'
+            }}
+            (übersprungen / defekt)
+          </summary>
+          <div class="collapse-content">
+            <ul class="list rounded-box border border-base-300 bg-base-100">
+              <li
+                v-for="clip in store.probeErrorClips"
+                :key="clip.id"
+                class="list-row flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div class="min-w-0">
+                  <div class="truncate text-sm font-medium" :title="clip.sourcePath">
+                    {{ getFileName(clip.sourcePath) }}
+                  </div>
+                  <div class="truncate font-mono text-xs text-base-content/60">
+                    {{ clip.sourcePath }}
+                  </div>
+                </div>
+                <div class="text-xs text-warning sm:max-w-md sm:text-right">
+                  {{ clip.probeError }}
+                </div>
+              </li>
+            </ul>
+          </div>
+        </details>
       </div>
     </section>
 
     <!-- Medien-Import -->
     <section class="grid grid-cols-1 gap-6 lg:grid-cols-2">
-      <div class="card card-dash bg-base-200">
+      <div class="card card-border bg-base-200">
         <div class="card-body">
           <div class="flex items-center justify-between gap-2">
             <h3 class="card-title text-base">Ordner-Import (Rohmaterial)</h3>
-            <span class="badge badge-soft badge-info badge-sm">Ab Meilenstein 3</span>
+            <span
+              class="badge badge-soft badge-sm"
+              :class="store.hasProject ? 'badge-success' : 'badge-ghost'"
+            >
+              {{ store.hasProject ? 'Bereit' : 'Projekt erforderlich' }}
+            </span>
           </div>
           <p class="text-sm text-base-content/70">
             Rekursiver Scan von Kamera-, Drohnen-, Smartphone- und Actioncam-Ordnern inkl.
-            FFprobe-Metadaten (Auflösung, FPS, Hochformat, Aufnahmezeit, O-Ton).
+            FFprobe-Metadaten (Auflösung, FPS, Hochformat, Aufnahmezeit, O-Ton) und Vorschaubildern.
           </p>
-          <div class="card-actions justify-end pt-2">
-            <button type="button" class="btn btn-sm" disabled>Medienordner importieren</button>
+          <div class="card-actions items-center justify-between pt-2">
+            <span v-if="!store.hasProject" class="text-xs text-base-content/60">
+              Bitte zuerst ein Projekt erstellen oder öffnen.
+            </span>
+            <span v-else class="text-xs text-base-content/60">
+              Mehrfachauswahl möglich (rekursiver Scan)
+            </span>
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              :disabled="!store.hasProject || store.isBusy"
+              @click="handleImportFolders"
+            >
+              Ordner importieren…
+            </button>
           </div>
         </div>
       </div>

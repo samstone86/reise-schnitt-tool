@@ -5,8 +5,12 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::{CutError, Result};
-use crate::models::{AnalysisCacheKey, ClipAnalysis, ProjectFile, CURRENT_SCHEMA_VERSION};
+use crate::models::{
+    AnalysisCacheKey, ClipAnalysis, MediaMetadata, ProjectFile, CURRENT_SCHEMA_VERSION,
+};
 
 /// Filename of the project document inside a project directory.
 pub const PROJECT_FILE_NAME: &str = "project.json";
@@ -19,6 +23,9 @@ pub const THUMBNAILS_DIR_NAME: &str = "thumbnails";
 
 /// Subdirectory inside `.cutcache/` storing per-clip analysis JSON files.
 pub const ANALYSIS_DIR_NAME: &str = "analysis";
+
+/// Subdirectory inside `.cutcache/` storing per-clip `ffprobe` metadata cache files.
+pub const PROBE_DIR_NAME: &str = "probe";
 
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -37,6 +44,11 @@ pub fn thumbnails_dir(project_dir: &Path) -> PathBuf {
     cache_dir(project_dir).join(THUMBNAILS_DIR_NAME)
 }
 
+/// Returns `<project_dir>/.cutcache/thumbnails/<sanitized_clip_id>`.
+pub fn clip_thumbnails_dir(project_dir: &Path, clip_id: &str) -> PathBuf {
+    thumbnails_dir(project_dir).join(sanitize_cache_id(clip_id))
+}
+
 /// Returns `<project_dir>/.cutcache/analysis`.
 pub fn analysis_dir(project_dir: &Path) -> PathBuf {
     cache_dir(project_dir).join(ANALYSIS_DIR_NAME)
@@ -46,6 +58,17 @@ pub fn analysis_dir(project_dir: &Path) -> PathBuf {
 pub fn analysis_cache_path(project_dir: &Path, clip_id: &str) -> PathBuf {
     let safe_id = sanitize_cache_id(clip_id);
     analysis_dir(project_dir).join(format!("{safe_id}.json"))
+}
+
+/// Returns `<project_dir>/.cutcache/probe`.
+pub fn probe_cache_dir(project_dir: &Path) -> PathBuf {
+    cache_dir(project_dir).join(PROBE_DIR_NAME)
+}
+
+/// Returns `<project_dir>/.cutcache/probe/<sanitized_clip_id>.json`.
+pub fn probe_cache_path(project_dir: &Path, clip_id: &str) -> PathBuf {
+    let safe_id = sanitize_cache_id(clip_id);
+    probe_cache_dir(project_dir).join(format!("{safe_id}.json"))
 }
 
 /// Creates a new project directory layout (`project.json` + `.cutcache/`).
@@ -196,12 +219,80 @@ pub fn save_cached_analysis(
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CachedProbe {
+    cache_key: AnalysisCacheKey,
+    metadata: MediaMetadata,
+}
+
+/// Loads cached [`MediaMetadata`] if present and matching `expected_key`.
+///
+/// Returns `Ok(None)` when the cache file is missing, contains corrupt JSON,
+/// or is invalidated by a changed [`AnalysisCacheKey`].
+pub fn load_cached_probe(
+    project_dir: &Path,
+    clip_id: &str,
+    expected_key: &AnalysisCacheKey,
+) -> Result<Option<MediaMetadata>> {
+    let path = probe_cache_path(project_dir, clip_id);
+    let bytes = match fs::read(&path) {
+        Ok(data) => data,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(CutError::io(&path, err)),
+    };
+
+    let cached: CachedProbe = match serde_json::from_slice(&bytes) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            tracing::warn!(
+                clip_id = %clip_id,
+                path = %path.display(),
+                error = %err,
+                "Ignoring corrupt probe cache file"
+            );
+            return Ok(None);
+        }
+    };
+
+    if cached.cache_key != *expected_key {
+        tracing::debug!(
+            clip_id = %clip_id,
+            path = %path.display(),
+            "Probe cache invalidated due to changed file metadata"
+        );
+        return Ok(None);
+    }
+
+    Ok(Some(cached.metadata))
+}
+
+/// Atomically writes [`MediaMetadata`] keyed by `cache_key` to `.cutcache/probe/<clip_id>.json`.
+pub fn save_cached_probe(
+    project_dir: &Path,
+    clip_id: &str,
+    cache_key: &AnalysisCacheKey,
+    metadata: &MediaMetadata,
+) -> Result<()> {
+    let path = probe_cache_path(project_dir, clip_id);
+    let payload = CachedProbe {
+        cache_key: cache_key.clone(),
+        metadata: metadata.clone(),
+    };
+    let bytes = serde_json::to_vec_pretty(&payload)
+        .map_err(|err| CutError::serialization(format!("serializing probe for {clip_id}"), err))?;
+
+    atomic_write(&path, &bytes)?;
+    Ok(())
+}
+
 fn ensure_project_directories(project_dir: &Path) -> Result<()> {
     for dir in [
         project_dir.to_path_buf(),
         cache_dir(project_dir),
         thumbnails_dir(project_dir),
         analysis_dir(project_dir),
+        probe_cache_dir(project_dir),
     ] {
         fs::create_dir_all(&dir).map_err(|err| CutError::io(&dir, err))?;
     }
@@ -561,6 +652,87 @@ mod tests {
         fs::write(&cache_path, b"{ not valid json").expect("corrupt cache");
         assert_eq!(
             load_cached_analysis(tmp.path(), "clip/001", &key).expect("corrupt miss"),
+            None
+        );
+    }
+
+    #[test]
+    fn probe_cache_round_trip_invalidation_and_corrupt_handling() {
+        let tmp = TempDirGuard::new("probe_cache");
+        let _ = create_project("Probe Cache Test", tmp.path()).expect("create project");
+        assert!(probe_cache_dir(tmp.path()).is_dir());
+
+        let key = AnalysisCacheKey {
+            source_path: PathBuf::from("/clips/iphone_hdr.mov"),
+            file_size: 42_000_000,
+            modified_unix_secs: 1_720_000_000,
+        };
+        let meta = MediaMetadata {
+            duration_secs: 15.25,
+            fps_num: 30000,
+            fps_den: 1001,
+            width: 3840,
+            height: 2160,
+            rotation: -90,
+            orientation: Orientation::Portrait,
+            codec: "hevc".to_string(),
+            bit_depth: Some(10),
+            is_hdr: true,
+            has_audio: true,
+            audio_sample_rate: Some(48_000),
+            audio_channels: Some(2),
+            creation_time: Some(Utc::now()),
+            camera_model: Some("Apple iPhone 15 Pro".to_string()),
+            gps: Some(GpsCoords {
+                latitude: 47.3769,
+                longitude: 8.5417,
+                altitude: Some(408.0),
+            }),
+        };
+
+        // Missing file -> Ok(None).
+        assert_eq!(
+            load_cached_probe(tmp.path(), "clip:001", &key).expect("initial miss"),
+            None
+        );
+
+        save_cached_probe(tmp.path(), "clip:001", &key, &meta).expect("save probe cache");
+
+        let cache_path = probe_cache_path(tmp.path(), "clip:001");
+        assert_eq!(cache_path.parent(), Some(probe_cache_dir(tmp.path()).as_path()));
+
+        // Exact key hit.
+        let hit = load_cached_probe(tmp.path(), "clip:001", &key).expect("load hit");
+        assert_eq!(hit, Some(meta));
+
+        // Changed file size -> cache miss.
+        let mut changed_size = key.clone();
+        changed_size.file_size += 128;
+        assert_eq!(
+            load_cached_probe(tmp.path(), "clip:001", &changed_size).expect("size miss"),
+            None
+        );
+
+        // Changed mtime -> cache miss.
+        let mut changed_mtime = key.clone();
+        changed_mtime.modified_unix_secs += 60;
+        assert_eq!(
+            load_cached_probe(tmp.path(), "clip:001", &changed_mtime).expect("mtime miss"),
+            None
+        );
+
+        // Changed path -> cache miss.
+        let mut changed_path = key.clone();
+        changed_path.source_path = PathBuf::from("/clips/renamed.mov");
+        assert_eq!(
+            load_cached_probe(tmp.path(), "clip:001", &changed_path).expect("path miss"),
+            None
+        );
+
+        // Corrupt JSON -> graceful cache miss (Ok(None)).
+        fs::write(&cache_path, b"not valid json").expect("corrupt probe cache");
+        assert_eq!(
+            load_cached_probe(tmp.path(), "clip:001", &key).expect("corrupt miss"),
             None
         );
     }

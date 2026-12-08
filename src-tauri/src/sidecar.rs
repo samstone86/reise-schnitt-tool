@@ -117,6 +117,29 @@ pub fn resolve_ffprobe(app: &AppHandle) -> Option<PathBuf> {
     resolve_binary(app, "ffprobe")
 }
 
+/// Resolves both `ffmpeg` and `ffprobe` executables (bundled sidecar first, system `PATH` fallback).
+/// Returns `(ffmpeg_path, ffprobe_path)` or a clear German error message if either binary is missing.
+pub fn resolve_ffmpeg_binaries(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
+    let ffmpeg = resolve_ffmpeg(app);
+    let ffprobe = resolve_ffprobe(app);
+
+    match (ffmpeg, ffprobe) {
+        (Some(ffmpeg_path), Some(ffprobe_path)) => Ok((ffmpeg_path, ffprobe_path)),
+        (None, None) => Err(
+            "FFmpeg und FFprobe wurden nicht gefunden. Bitte stellen Sie sicher, dass beide Programme im Sidecar-Ordner oder im System-PATH installiert sind."
+                .to_string(),
+        ),
+        (None, Some(_)) => Err(
+            "FFmpeg wurde nicht gefunden. Bitte stellen Sie sicher, dass FFmpeg im Sidecar-Ordner oder im System-PATH installiert ist."
+                .to_string(),
+        ),
+        (Some(_), None) => Err(
+            "FFprobe wurde nicht gefunden. Bitte stellen Sie sicher, dass FFprobe im Sidecar-Ordner oder im System-PATH installiert ist."
+                .to_string(),
+        ),
+    }
+}
+
 /// Returns `true` when both `ffmpeg` and `ffprobe` are available (bundled or on `PATH`).
 pub fn check_sidecars_available(app: &AppHandle) -> bool {
     resolve_ffmpeg(app).is_some() && resolve_ffprobe(app).is_some()

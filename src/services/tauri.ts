@@ -1,8 +1,9 @@
-import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import type {
   AppInfo,
+  ClipDecision,
   CutRules,
   JobProgressEvent,
   ProjectFile,
@@ -45,6 +46,17 @@ export function formatIpcError(err: unknown): string {
 }
 
 /**
+ * Converts a local thumbnail file path to a WebView-safe asset URL in Tauri runtime.
+ * Returns an empty string in browser fallback mode or when the path is empty.
+ */
+export function toThumbnailUrl(filePath: string): string {
+  if (!isTauriRuntime() || filePath.trim().length === 0) {
+    return '';
+  }
+  return convertFileSrc(filePath);
+}
+
+/**
  * Opens a native folder selection dialog via `@tauri-apps/plugin-dialog`.
  */
 export async function pickFolder(title: string): Promise<string | null> {
@@ -59,6 +71,28 @@ export async function pickFolder(title: string): Promise<string | null> {
     return selected;
   }
   return null;
+}
+
+/**
+ * Opens a native multi-folder selection dialog via `@tauri-apps/plugin-dialog`.
+ */
+export async function pickFolders(title: string): Promise<string[]> {
+  assertTauriRuntime();
+  const selected = await openDialog({
+    directory: true,
+    multiple: true,
+    title,
+  });
+
+  if (Array.isArray(selected)) {
+    return selected.filter(
+      (path): path is string => typeof path === 'string' && path.trim().length > 0,
+    );
+  }
+  if (typeof selected === 'string' && selected.trim().length > 0) {
+    return [selected];
+  }
+  return [];
 }
 
 /**
@@ -99,6 +133,24 @@ export async function pickFcpxmlSavePath(defaultName: string): Promise<string | 
 export async function importFcpxmlIpc(fcpxmlPath: string): Promise<ProjectFile> {
   assertTauriRuntime();
   return invoke<ProjectFile>('import_fcpxml', { fcpxmlPath });
+}
+
+export async function importFoldersIpc(folderPaths: string[]): Promise<ProjectFile> {
+  assertTauriRuntime();
+  return invoke<ProjectFile>('import_folders', { folderPaths });
+}
+
+export async function probeMissingClipsIpc(): Promise<ProjectFile> {
+  assertTauriRuntime();
+  return invoke<ProjectFile>('probe_missing_clips');
+}
+
+export async function setClipDecisionIpc(
+  clipId: string,
+  decision: ClipDecision,
+): Promise<ProjectFile> {
+  assertTauriRuntime();
+  return invoke<ProjectFile>('set_clip_decision', { clipId, decision });
 }
 
 export async function exportFcpxmlIpc(outputPath: string): Promise<string> {

@@ -68,6 +68,28 @@ pub enum CutError {
     /// Invalid `file://` URL or filesystem path for URL conversion.
     #[error("Invalid URL: {0}")]
     InvalidUrl(String),
+
+    /// Failed to probe media metadata via `ffprobe`.
+    #[error("Failed to probe media '{}': {reason}", path.display())]
+    ProbeFailed {
+        /// Media file path that failed probing.
+        path: PathBuf,
+        /// Human-readable failure reason.
+        reason: String,
+    },
+
+    /// Failed to generate thumbnails via `ffmpeg`.
+    #[error("Failed to generate thumbnails for '{}': {reason}", path.display())]
+    ThumbnailFailed {
+        /// Media file path that failed thumbnail generation.
+        path: PathBuf,
+        /// Human-readable failure reason.
+        reason: String,
+    },
+
+    /// Operation was cooperatively cancelled by the caller.
+    #[error("Operation cancelled")]
+    Cancelled,
 }
 
 impl CutError {
@@ -84,6 +106,22 @@ impl CutError {
         Self::Serialization {
             context: context.into(),
             source,
+        }
+    }
+
+    /// Constructs a [`CutError::ProbeFailed`] from a path and reason string.
+    pub fn probe_failed(path: impl AsRef<Path>, reason: impl Into<String>) -> Self {
+        Self::ProbeFailed {
+            path: path.as_ref().to_path_buf(),
+            reason: reason.into(),
+        }
+    }
+
+    /// Constructs a [`CutError::ThumbnailFailed`] from a path and reason string.
+    pub fn thumbnail_failed(path: impl AsRef<Path>, reason: impl Into<String>) -> Self {
+        Self::ThumbnailFailed {
+            path: path.as_ref().to_path_buf(),
+            reason: reason.into(),
         }
     }
 }

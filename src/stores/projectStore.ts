@@ -3,6 +3,7 @@ import { defineStore } from 'pinia';
 import type {
   AppInfo,
   AppTab,
+  ClipDecision,
   CutRules,
   JobProgressEvent,
   ProjectFile,
@@ -17,11 +18,14 @@ import {
   getAppInfoIpc,
   getProjectStateIpc,
   importFcpxmlIpc,
+  importFoldersIpc,
   isTauriRuntime,
   listenJobProgress,
   openProjectIpc,
+  probeMissingClipsIpc,
   revealInFolderIpc,
   saveProjectIpc,
+  setClipDecisionIpc,
   updateCutRulesIpc,
   updateTimelineSettingsIpc,
 } from '@/services/tauri';
@@ -44,6 +48,19 @@ export const useProjectStore = defineStore('project', () => {
   let unlistenProgress: (() => void) | null = null;
 
   const hasProject = computed(() => project.value !== null);
+  const unprobedClipCount = computed(
+    () =>
+      project.value?.clips.filter(
+        (clip) =>
+          clip.probeError === null && (clip.metadata === null || clip.thumbnails.length === 0),
+      ).length ?? 0,
+  );
+  const probeErrorClips = computed(
+    () =>
+      project.value?.clips.filter(
+        (clip) => clip.probeError !== null && clip.probeError.trim().length > 0,
+      ) ?? [],
+  );
 
   function clearError(): void {
     errorMessage.value = null;
@@ -71,10 +88,11 @@ export const useProjectStore = defineStore('project', () => {
       }
       if (!unlistenProgress) {
         unlistenProgress = await listenJobProgress((event) => {
-          progress.value = event;
           if (event.cancelled || (event.total > 0 && event.done >= event.total)) {
+            progress.value = null;
             isBusy.value = false;
           } else {
+            progress.value = event;
             isBusy.value = true;
           }
         });
@@ -182,6 +200,58 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  async function importFolders(folderPaths: string[]): Promise<boolean> {
+    if (folderPaths.length === 0) {
+      return false;
+    }
+    clearError();
+    clearStatus();
+    progress.value = null;
+    isBusy.value = true;
+    try {
+      const updated = await importFoldersIpc(folderPaths);
+      project.value = updated;
+      statusMessage.value = `Ordner importiert: ${updated.clips.length} Clips im Projekt.`;
+      return true;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return false;
+    } finally {
+      progress.value = null;
+      isBusy.value = false;
+    }
+  }
+
+  async function probeMissingClips(): Promise<boolean> {
+    clearError();
+    clearStatus();
+    progress.value = null;
+    isBusy.value = true;
+    try {
+      const updated = await probeMissingClipsIpc();
+      project.value = updated;
+      statusMessage.value = `Metadaten & Vorschaubilder aktualisiert (${updated.clips.length} Clips im Projekt).`;
+      return true;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return false;
+    } finally {
+      progress.value = null;
+      isBusy.value = false;
+    }
+  }
+
+  async function setClipDecision(clipId: string, decision: ClipDecision): Promise<boolean> {
+    clearError();
+    try {
+      project.value = await setClipDecisionIpc(clipId, decision);
+      return true;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return false;
+    }
+  }
+
   async function exportFcpxml(outputPath: string): Promise<string | null> {
     clearError();
     clearStatus();
@@ -230,6 +300,8 @@ export const useProjectStore = defineStore('project', () => {
     isBusy,
     isTauri,
     hasProject,
+    unprobedClipCount,
+    probeErrorClips,
     init,
     dispose,
     clearError,
@@ -242,6 +314,9 @@ export const useProjectStore = defineStore('project', () => {
     updateRules,
     updateTimeline,
     importFcpxml,
+    importFolders,
+    probeMissingClips,
+    setClipDecision,
     exportFcpxml,
     revealInFolder,
     cancelJob,
