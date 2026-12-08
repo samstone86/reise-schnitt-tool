@@ -243,7 +243,7 @@ fn compute_exposure_score(
         0.0
     };
 
-    (1.0 - 0.65 * clip_penalty - 0.55 * luma_penalty).clamp(0.0, 1.0)
+    (1.0 - 0.85 * clip_penalty - 0.65 * luma_penalty).clamp(0.0, 1.0)
 }
 
 fn compute_overall_score(windows: &[TimeWindowMetrics]) -> f32 {

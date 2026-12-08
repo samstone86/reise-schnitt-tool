@@ -15,3 +15,4 @@
 - Apply rustfmt formatting across Rust workspace to satisfy CI formatting checks
 - Fix byte iteration in FNV-1a clip hash and remove unused workspace dependency `anyhow`
 - Resolve all Clippy warnings across `cutcore` library and tests
+- Fix cross-platform Windows path display name extraction in FCPXML export and strengthen overexposure score penalty

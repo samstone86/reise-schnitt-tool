@@ -501,9 +501,15 @@ fn effective_dimensions(width: u32, height: u32, rotation: i32) -> (u32, u32) {
 }
 
 fn clip_display_name(path: &Path) -> String {
-    path.file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(|| "clip".to_string())
+    let raw = path.to_string_lossy();
+    let file_name = raw.rsplit(['/', '\\']).next().unwrap_or("");
+    let stem = match file_name.rsplit_once('.') {
+        Some((before, _)) if !before.is_empty() => before,
+        _ => file_name,
+    };
+    if stem.is_empty() {
+        "clip".to_string()
+    } else {
+        stem.to_string()
+    }
 }
