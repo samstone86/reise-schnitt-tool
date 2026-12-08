@@ -125,7 +125,20 @@ async function handleClipDecision(clipId: string, decision: ClipDecision): Promi
           </button>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            v-if="store.hasProject && store.probedClipCount > 0"
+            type="button"
+            class="btn btn-sm"
+            :class="store.pendingAnalysisCount > 0 ? 'btn-primary' : ''"
+            :disabled="store.isBusy"
+            @click="store.analyzeClips()"
+          >
+            <span>Clips analysieren</span>
+            <span class="badge badge-sm badge-soft">
+              {{ store.analyzedClipCount }} / {{ store.probedClipCount }}
+            </span>
+          </button>
           <label for="review-sort" class="text-sm text-base-content/70">Sortierung:</label>
           <select id="review-sort" v-model="selectedSort" class="select select-sm w-60">
             <option value="chronological">Aufnahmezeit (chronologisch)</option>

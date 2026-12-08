@@ -10,6 +10,7 @@ import type {
   TimelineSettings,
 } from '@/types/project';
 import {
+  analyzeClipsIpc,
   cancelCurrentJobIpc,
   createProjectIpc,
   exportFcpxmlIpc,
@@ -43,11 +44,23 @@ export const useProjectStore = defineStore('project', () => {
   const statusMessage = ref<string | null>(null);
   const lastExportPath = ref<string | null>(null);
   const isBusy = ref<boolean>(false);
+  const busyLabel = ref<string | null>(null);
   const isTauri = ref<boolean>(isTauriRuntime());
 
   let unlistenProgress: (() => void) | null = null;
 
   const hasProject = computed(() => project.value !== null);
+  const probedClipCount = computed(
+    () => project.value?.clips.filter((clip) => clip.metadata !== null).length ?? 0,
+  );
+  const analyzedClipCount = computed(
+    () => project.value?.clips.filter((clip) => clip.analysis !== null).length ?? 0,
+  );
+  const pendingAnalysisCount = computed(
+    () =>
+      project.value?.clips.filter((clip) => clip.metadata !== null && clip.analysis === null)
+        .length ?? 0,
+  );
   const unprobedClipCount = computed(
     () =>
       project.value?.clips.filter(
@@ -90,6 +103,7 @@ export const useProjectStore = defineStore('project', () => {
         unlistenProgress = await listenJobProgress((event) => {
           if (event.cancelled || (event.total > 0 && event.done >= event.total)) {
             progress.value = null;
+            busyLabel.value = null;
             isBusy.value = false;
           } else {
             progress.value = event;
@@ -237,6 +251,30 @@ export const useProjectStore = defineStore('project', () => {
       return false;
     } finally {
       progress.value = null;
+      busyLabel.value = null;
+      isBusy.value = false;
+    }
+  }
+
+  async function analyzeClips(): Promise<boolean> {
+    clearError();
+    clearStatus();
+    progress.value = null;
+    isBusy.value = true;
+    busyLabel.value = 'Bild- & Tonanalyse läuft...';
+    try {
+      const updated = await analyzeClipsIpc();
+      project.value = updated;
+      const analyzed = updated.clips.filter((clip) => clip.analysis !== null).length;
+      const probed = updated.clips.filter((clip) => clip.metadata !== null).length;
+      statusMessage.value = `Bild- & Tonanalyse abgeschlossen (${analyzed} / ${probed} Clips analysiert).`;
+      return true;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return false;
+    } finally {
+      progress.value = null;
+      busyLabel.value = null;
       isBusy.value = false;
     }
   }
@@ -298,8 +336,12 @@ export const useProjectStore = defineStore('project', () => {
     statusMessage,
     lastExportPath,
     isBusy,
+    busyLabel,
     isTauri,
     hasProject,
+    probedClipCount,
+    analyzedClipCount,
+    pendingAnalysisCount,
     unprobedClipCount,
     probeErrorClips,
     init,
@@ -316,6 +358,7 @@ export const useProjectStore = defineStore('project', () => {
     importFcpxml,
     importFolders,
     probeMissingClips,
+    analyzeClips,
     setClipDecision,
     exportFcpxml,
     revealInFolder,

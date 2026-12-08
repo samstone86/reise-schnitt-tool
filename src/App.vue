@@ -17,6 +17,19 @@ const tabs: Array<{ id: AppTab; label: string }> = [
   { id: 'export', label: '4. Export' },
 ];
 
+const JOB_TYPE_LABELS: Record<string, string> = {
+  probing: 'Metadaten & Vorschaubilder werden geladen…',
+  analysis: 'Bild- & Tonanalyse läuft…',
+};
+
+const progressLabel = computed(() => {
+  const jobType = store.progress?.jobType;
+  if (jobType && jobType in JOB_TYPE_LABELS) {
+    return JOB_TYPE_LABELS[jobType];
+  }
+  return store.busyLabel || jobType || 'Verarbeitung läuft…';
+});
+
 const progressPercent = computed(() => {
   const p = store.progress;
   if (!p || p.total <= 0) {
@@ -94,7 +107,7 @@ onUnmounted(() => {
           <div class="flex-1 space-y-1.5">
             <div class="flex items-center justify-between text-sm">
               <span class="font-medium">
-                {{ store.progress?.jobType || 'Verarbeitung läuft…' }}
+                {{ progressLabel }}
               </span>
               <span v-if="store.progress && store.progress.total > 0" class="text-base-content/70">
                 {{ store.progress.done }} / {{ store.progress.total }} ({{ progressPercent }} %)
@@ -102,7 +115,7 @@ onUnmounted(() => {
             </div>
             <progress
               class="progress progress-primary w-full"
-              :value="store.progress && store.progress.total > 0 ? store.progress.done : 0"
+              :value="store.progress && store.progress.total > 0 ? store.progress.done : undefined"
               :max="store.progress && store.progress.total > 0 ? store.progress.total : 100"
             ></progress>
             <p v-if="store.progress?.currentFile" class="truncate text-xs text-base-content/60">

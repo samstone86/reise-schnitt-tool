@@ -105,6 +105,12 @@ const resolutionFpsLabel = computed(() => {
 
 const isPortrait = computed(() => props.clip.metadata?.orientation === 'portrait');
 const isHdr = computed(() => props.clip.metadata?.isHdr === true);
+const hasSpeech = computed(
+  () => props.clip.analysis?.windows.some((window) => window.speechActivity) ?? false,
+);
+const hasEndClick = computed(
+  () => props.clip.analysis?.windows.some((window) => window.endClickDetected) ?? false,
+);
 
 const scoreInfo = computed(() => {
   if (!props.clip.analysis) {
@@ -288,6 +294,8 @@ function decide(decision: ClipDecision): void {
         <span v-if="isPortrait" class="badge badge-soft badge-warning badge-xs">
           Hochformat 9:16
         </span>
+        <span v-if="hasSpeech" class="badge badge-soft badge-info badge-xs">O-Ton / Sprache</span>
+        <span v-if="hasEndClick" class="badge badge-soft badge-warning badge-xs">End-Klick</span>
       </div>
 
       <!-- Ablehnungsgründe & Probe-Fehler -->

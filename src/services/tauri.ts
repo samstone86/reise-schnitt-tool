@@ -145,6 +145,11 @@ export async function probeMissingClipsIpc(): Promise<ProjectFile> {
   return invoke<ProjectFile>('probe_missing_clips');
 }
 
+export async function analyzeClipsIpc(): Promise<ProjectFile> {
+  assertTauriRuntime();
+  return invoke<ProjectFile>('analyze_clips');
+}
+
 export async function setClipDecisionIpc(
   clipId: string,
   decision: ClipDecision,

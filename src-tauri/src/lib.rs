@@ -19,7 +19,9 @@ use cutcore::import::{detect_dominant_timeline_settings, scan_folders_recursive}
 use cutcore::models::{
     Clip, ClipDecision, CutRules, ImportSource, ProjectFile, SortOrder, TimelineSettings,
 };
-use cutcore::pipeline::{probe_and_thumbnail_clips, ProbeProgress};
+use cutcore::pipeline::{
+    analyze_clips as run_analyze_clips, probe_and_thumbnail_clips, AnalysisProgress, ProbeProgress,
+};
 use cutcore::project_store;
 use cutcore::thumbnails::{are_thumbnails_valid, DEFAULT_THUMBNAIL_COUNT};
 use serde::{Deserialize, Serialize};
@@ -314,6 +316,20 @@ fn emit_probing_progress(app: &AppHandle, progress: ProbeProgress) {
     );
 }
 
+/// Converts an [`AnalysisProgress`] update into a [`JobProgressEvent`] and emits it to the frontend.
+fn emit_analysis_progress(app: &AppHandle, progress: AnalysisProgress) {
+    emit_job_progress(
+        app,
+        &JobProgressEvent {
+            job_type: "analysis".to_string(),
+            done: progress.done,
+            total: progress.total,
+            current_file: progress.current_file,
+            cancelled: progress.cancelled,
+        },
+    );
+}
+
 /// Converts an [`ImportedClipRef`] from an FCPXML timeline into a project [`Clip`].
 fn clip_from_imported_ref(clip_ref: ImportedClipRef, idx: usize) -> Clip {
     let (file_size, modified_unix_secs, probe_error) = read_file_stat(&clip_ref.source_path);
@@ -578,6 +594,81 @@ async fn probe_missing_clips(
     Ok(project.clone())
 }
 
+/// Runs video and audio quality analysis on all clips in the currently open project,
+/// updates clip decisions according to the project's cut rules, persists the project,
+/// and returns the updated project state.
+#[tauri::command]
+async fn analyze_clips(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ProjectFile, String> {
+    let (ffmpeg_bin, _ffprobe_bin) = sidecar::resolve_ffmpeg_binaries(&app)?;
+
+    let (project_dir, mut clips, rules) = {
+        let guard = state.project.lock().await;
+        let Some(project) = guard.as_ref() else {
+            return Err(NO_PROJECT_ERROR.to_string());
+        };
+
+        if project.clips.is_empty() {
+            return Ok(project.clone());
+        }
+
+        (
+            project.project_dir.clone(),
+            project.clips.clone(),
+            project.rules.clone(),
+        )
+    };
+
+    state.reset_cancel();
+    let cancel_flag = Arc::clone(&state.cancel_flag);
+    let app_handle = app.clone();
+
+    let (analyzed_clips, cancelled) = tokio::task::spawn_blocking(move || {
+        let cancelled = run_analyze_clips(
+            &project_dir,
+            &mut clips,
+            &rules,
+            &ffmpeg_bin,
+            &cancel_flag,
+            move |progress| emit_analysis_progress(&app_handle, progress),
+        );
+        (clips, cancelled)
+    })
+    .await
+    .map_err(|err| {
+        error!(error = %err, "Background analyze_clips task failed");
+        format!("Bild- und Tonanalyse wurde unerwartet unterbrochen: {err}")
+    })?;
+
+    let mut guard = state.project.lock().await;
+    let Some(project) = guard.as_mut() else {
+        return Err(NO_PROJECT_ERROR.to_string());
+    };
+
+    let analyzed_count = analyzed_clips
+        .iter()
+        .filter(|clip| clip.analysis.is_some())
+        .count();
+    project.clips = analyzed_clips;
+
+    project_store::save_project(project).map_err(|err| {
+        error!(error = %err, dir = %project.project_dir.display(), "Failed to save project after clip analysis");
+        format!("Projekt konnte nach der Bild- und Tonanalyse nicht gespeichert werden: {err}")
+    })?;
+
+    info!(
+        name = %project.name,
+        analyzed_count,
+        total_clips = project.clips.len(),
+        cancelled,
+        "Completed clip analysis"
+    );
+
+    Ok(project.clone())
+}
+
 /// Updates a clip's review decision, marks it as user-overridden, persists the project,
 /// and returns the updated project state.
 #[tauri::command]
@@ -793,6 +884,7 @@ pub fn run() {
             update_timeline_settings,
             import_folders,
             probe_missing_clips,
+            analyze_clips,
             set_clip_decision,
             import_fcpxml,
             export_fcpxml,

@@ -100,6 +100,11 @@ async function handleProbeMissingClips(): Promise<void> {
   dismissStatus();
   await store.probeMissingClips();
 }
+
+async function handleAnalyzeClips(): Promise<void> {
+  dismissStatus();
+  await store.analyzeClips();
+}
 </script>
 
 <template>
@@ -227,7 +232,25 @@ async function handleProbeMissingClips(): Promise<void> {
             <span class="badge badge-soft badge-primary">
               {{ store.project.clips.length }} Clips ({{ activeClipsCount }} aktiv)
             </span>
+            <span
+              v-if="store.probedClipCount > 0"
+              class="badge badge-soft"
+              :class="store.pendingAnalysisCount === 0 ? 'badge-success' : 'badge-info'"
+            >
+              {{ store.analyzedClipCount }} / {{ store.probedClipCount }} analysiert
+            </span>
             <span class="badge badge-soft">{{ importSources.length }} Quellen</span>
+            <button
+              type="button"
+              class="btn btn-sm"
+              :class="
+                store.probedClipCount > 0 && store.pendingAnalysisCount > 0 ? 'btn-primary' : ''
+              "
+              :disabled="store.probedClipCount === 0 || store.isBusy"
+              @click="handleAnalyzeClips"
+            >
+              Clips analysieren
+            </button>
             <button
               type="button"
               class="btn btn-sm"

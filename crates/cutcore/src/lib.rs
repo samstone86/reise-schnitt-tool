@@ -3,6 +3,7 @@
 //! This crate has zero Tauri or UI dependencies so its models, persistence,
 //! analysis, trimming, and FCPXML engines can be tested and reused independently.
 
+pub mod analysis;
 pub mod error;
 pub mod fcpxml;
 pub mod import;
@@ -21,4 +22,4 @@ pub use models::{
     RationalTime, RejectionReason, SortOrder, TimeRange, TimeWindowMetrics, TimelineSettings,
     TrimMode, CURRENT_SCHEMA_VERSION,
 };
-pub use pipeline::ProbeProgress;
+pub use pipeline::{AnalysisProgress, ProbeProgress};
