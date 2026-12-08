@@ -17,3 +17,4 @@
 - Resolve all Clippy warnings across `cutcore` library and tests
 - Fix cross-platform Windows path display name extraction in FCPXML export and strengthen overexposure score penalty
 - Use built-in `tar` instead of `powershell Expand-Archive` for Windows FFmpeg sidecar ZIP extraction to avoid PowerShell 5/7 `PSModulePath` conflicts
+- Add generated Tauri desktop icons (`icon.ico`, `icon.icns`, PNG sizes) and update bundle identifier to `de.reiseschnitt.tool`
