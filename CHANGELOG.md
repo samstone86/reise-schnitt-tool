@@ -16,3 +16,4 @@
 - Fix byte iteration in FNV-1a clip hash and remove unused workspace dependency `anyhow`
 - Resolve all Clippy warnings across `cutcore` library and tests
 - Fix cross-platform Windows path display name extraction in FCPXML export and strengthen overexposure score penalty
+- Use built-in `tar` instead of `powershell Expand-Archive` for Windows FFmpeg sidecar ZIP extraction to avoid PowerShell 5/7 `PSModulePath` conflicts

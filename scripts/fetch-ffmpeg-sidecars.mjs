@@ -257,14 +257,7 @@ async function findFileRecursive(rootDir, fileName) {
  */
 function extractZip(zipPath, extractDir) {
   if (process.platform === 'win32') {
-    const escapedZip = zipPath.replace(/'/g, "''");
-    const escapedDest = extractDir.replace(/'/g, "''");
-    runCommand('powershell', [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      `Expand-Archive -LiteralPath '${escapedZip}' -DestinationPath '${escapedDest}' -Force`,
-    ]);
+    runCommand('tar', ['-xf', zipPath, '-C', extractDir]);
   } else {
     runCommand('unzip', ['-q', '-o', zipPath, '-d', extractDir]);
   }
