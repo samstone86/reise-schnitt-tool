@@ -107,9 +107,7 @@ fn init_logging(app: &AppHandle) -> Option<WorkerGuard> {
     let env_filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("info,reise_schnitt_tool_lib=debug,cutcore=debug"));
 
-    let stderr_layer = fmt::layer()
-        .with_writer(std::io::stderr)
-        .with_target(true);
+    let stderr_layer = fmt::layer().with_writer(std::io::stderr).with_target(true);
 
     let file_setup = app.path().app_data_dir().ok().and_then(|data_dir| {
         let log_dir = data_dir.join("logs");
@@ -523,7 +521,8 @@ async fn probe_missing_clips(
             .clips
             .iter()
             .filter(|c| {
-                c.metadata.is_none() || !are_thumbnails_valid(&c.thumbnails, DEFAULT_THUMBNAIL_COUNT)
+                c.metadata.is_none()
+                    || !are_thumbnails_valid(&c.thumbnails, DEFAULT_THUMBNAIL_COUNT)
             })
             .cloned()
             .collect();
@@ -605,10 +604,7 @@ async fn probe_missing_clips(
 /// updates clip decisions according to the project's cut rules, persists the project,
 /// and returns the updated project state.
 #[tauri::command]
-async fn analyze_clips(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<ProjectFile, String> {
+async fn analyze_clips(app: AppHandle, state: State<'_, AppState>) -> Result<ProjectFile, String> {
     let (ffmpeg_bin, _ffprobe_bin) = sidecar::resolve_ffmpeg_binaries(&app)?;
 
     let (project_dir, mut clips, rules) = {
@@ -807,10 +803,7 @@ async fn generate_cut_plan(state: State<'_, AppState>) -> Result<ProjectFile, St
 
 /// Exports the active project's cut plan (generating one if none exists yet) as FCPXML to `output_path`.
 #[tauri::command]
-async fn export_fcpxml(
-    output_path: String,
-    state: State<'_, AppState>,
-) -> Result<String, String> {
+async fn export_fcpxml(output_path: String, state: State<'_, AppState>) -> Result<String, String> {
     let trimmed_output = output_path.trim();
     if trimmed_output.is_empty() {
         return Err("Bitte wählen Sie einen Speicherort für die FCPXML-Datei aus.".to_string());

@@ -251,12 +251,9 @@ pub fn select_clip_trim(clip: &Clip, rules: &CutRules) -> Option<TrimSelection> 
                                 start_secs: clean_start,
                                 end_secs: clean_end,
                             };
-                            if let Some(narrowed) = best_window(
-                                &analysis.windows,
-                                clean_bounds,
-                                min_secs,
-                                Some(max),
-                            ) {
+                            if let Some(narrowed) =
+                                best_window(&analysis.windows, clean_bounds, min_secs, Some(max))
+                            {
                                 (narrowed.start_secs, narrowed.end_secs)
                             } else {
                                 (clean_start, (clean_start + max).min(clean_end))
@@ -458,9 +455,7 @@ fn sanitize_non_negative(value: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{
-        AnalysisCacheKey, ClipAnalysis, ClipDecision, MediaMetadata, Orientation,
-    };
+    use crate::models::{AnalysisCacheKey, ClipAnalysis, ClipDecision, MediaMetadata, Orientation};
     use std::path::PathBuf;
 
     fn make_window(start_secs: f64, end_secs: f64, quality_score: f32) -> TimeWindowMetrics {

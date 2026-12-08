@@ -56,9 +56,7 @@ const CLICK_MAX_LOUD_SUBFRAMES: usize = 4;
 const LOW_BAND_HZ: [f64; 3] = [80.0, 150.0, 220.0];
 
 /// Voice-band Goertzel probe frequencies (300–3400 Hz).
-const SPEECH_BAND_HZ: [f64; 8] = [
-    350.0, 550.0, 850.0, 1050.0, 1350.0, 1800.0, 2250.0, 2900.0,
-];
+const SPEECH_BAND_HZ: [f64; 8] = [350.0, 550.0, 850.0, 1050.0, 1350.0, 1800.0, 2250.0, 2900.0];
 
 /// High-frequency hiss/sibilance Goertzel probe frequencies (> 4000 Hz).
 const HIGH_BAND_HZ: [f64; 3] = [4500.0, 6000.0, 7200.0];
@@ -105,29 +103,23 @@ pub fn analyze_audio_file(
 
     let sample_rate_arg = ANALYSIS_SAMPLE_RATE.to_string();
     let mut cmd = Command::new(ffmpeg_bin);
-    cmd.args([
-        "-nostdin",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-i",
-    ])
-    .arg(source_path)
-    .args([
-        "-vn",
-        "-sn",
-        "-dn",
-        "-ac",
-        "1",
-        "-ar",
-        &sample_rate_arg,
-        "-f",
-        "f32le",
-        "pipe:1",
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
+        .arg(source_path)
+        .args([
+            "-vn",
+            "-sn",
+            "-dn",
+            "-ac",
+            "1",
+            "-ar",
+            &sample_rate_arg,
+            "-f",
+            "f32le",
+            "pipe:1",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
     #[cfg(windows)]
     {
@@ -224,9 +216,7 @@ pub fn analyze_audio_file(
         return Err(CutError::Cancelled);
     }
 
-    let status = child
-        .wait()
-        .map_err(|err| CutError::io(source_path, err))?;
+    let status = child.wait().map_err(|err| CutError::io(source_path, err))?;
 
     let stderr_text = stderr_handle
         .and_then(|handle| handle.join().ok())
@@ -296,8 +286,10 @@ struct AudioAnalyzerState {
 impl AudioAnalyzerState {
     /// Creates reusable filter-bank state for the given sample rate.
     fn new(sample_rate: u32) -> Self {
-        let speech_subframe_len = ((sample_rate as f64 * SPEECH_SUBFRAME_SECS).round() as usize).max(1);
-        let click_subframe_len = ((sample_rate as f64 * CLICK_SUBFRAME_SECS).round() as usize).max(1);
+        let speech_subframe_len =
+            ((sample_rate as f64 * SPEECH_SUBFRAME_SECS).round() as usize).max(1);
+        let click_subframe_len =
+            ((sample_rate as f64 * CLICK_SUBFRAME_SECS).round() as usize).max(1);
         let hann_window = build_hann_window(speech_subframe_len);
         let low_coeffs = build_goertzel_coeffs(&LOW_BAND_HZ, sample_rate);
         let speech_coeffs = build_goertzel_coeffs(&SPEECH_BAND_HZ, sample_rate);
@@ -394,13 +386,21 @@ impl AudioAnalyzerState {
         self.windowed_buf.clear();
         if subframe.len() == self.hann_window.len() {
             for (&sample, &weight) in subframe.iter().zip(self.hann_window.iter()) {
-                let s = if sample.is_finite() { sample as f64 } else { 0.0 };
+                let s = if sample.is_finite() {
+                    sample as f64
+                } else {
+                    0.0
+                };
                 self.windowed_buf.push(s * weight);
             }
         } else {
             let denom = (subframe.len().saturating_sub(1)).max(1) as f64;
             for (idx, &sample) in subframe.iter().enumerate() {
-                let s = if sample.is_finite() { sample as f64 } else { 0.0 };
+                let s = if sample.is_finite() {
+                    sample as f64
+                } else {
+                    0.0
+                };
                 let weight = 0.5 * (1.0 - (2.0 * PI * idx as f64 / denom).cos());
                 self.windowed_buf.push(s * weight);
             }

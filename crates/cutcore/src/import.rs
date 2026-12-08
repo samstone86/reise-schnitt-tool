@@ -73,10 +73,7 @@ pub fn scan_folders_recursive(folders: &[PathBuf]) -> (Vec<PathBuf>, Vec<String>
             let file_type = match entry.file_type() {
                 Ok(ft) => ft,
                 Err(err) => {
-                    warnings.push(format!(
-                        "Could not inspect '{}': {err}",
-                        path.display()
-                    ));
+                    warnings.push(format!("Could not inspect '{}': {err}", path.display()));
                     continue;
                 }
             };
@@ -119,7 +116,13 @@ pub fn detect_dominant_timeline_settings(clips: &[Clip]) -> TimelineSettings {
         if meta.orientation != Orientation::Landscape {
             return None;
         }
-        valid_display_format(meta.width, meta.height, meta.rotation, meta.fps_num, meta.fps_den)
+        valid_display_format(
+            meta.width,
+            meta.height,
+            meta.rotation,
+            meta.fps_num,
+            meta.fps_den,
+        )
     });
 
     if let Some((width, height, fps_num, fps_den)) = pick_dominant_format(landscape_candidates) {
@@ -134,7 +137,13 @@ pub fn detect_dominant_timeline_settings(clips: &[Clip]) -> TimelineSettings {
 
     let all_candidates = clips.iter().filter_map(|clip| {
         let meta = clip.metadata.as_ref()?;
-        valid_display_format(meta.width, meta.height, meta.rotation, meta.fps_num, meta.fps_den)
+        valid_display_format(
+            meta.width,
+            meta.height,
+            meta.rotation,
+            meta.fps_num,
+            meta.fps_den,
+        )
     });
 
     if let Some((width, height, fps_num, fps_den)) = pick_dominant_format(all_candidates) {
@@ -312,11 +321,8 @@ mod tests {
         let missing_dir = root.join("does_not_exist");
 
         // Pass root twice + sub + missing dir to verify deduplication & warning collection.
-        let (found, warnings) = scan_folders_recursive(&[
-            root.to_path_buf(),
-            sub.clone(),
-            missing_dir,
-        ]);
+        let (found, warnings) =
+            scan_folders_recursive(&[root.to_path_buf(), sub.clone(), missing_dir]);
 
         let mut expected: Vec<PathBuf> = valid_files.to_vec();
         expected.sort();

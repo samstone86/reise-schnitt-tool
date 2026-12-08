@@ -37,10 +37,14 @@ fn normalize_i128(mut num: i128, mut den: i128) -> Result<RationalTime> {
 
     if den < 0 {
         num = num.checked_neg().ok_or_else(|| {
-            CutError::InvalidTime("RationalTime numerator overflow during sign normalization".to_string())
+            CutError::InvalidTime(
+                "RationalTime numerator overflow during sign normalization".to_string(),
+            )
         })?;
         den = den.checked_neg().ok_or_else(|| {
-            CutError::InvalidTime("RationalTime denominator overflow during sign normalization".to_string())
+            CutError::InvalidTime(
+                "RationalTime denominator overflow during sign normalization".to_string(),
+            )
         })?;
     }
 
@@ -165,9 +169,9 @@ impl RationalTime {
                 "Cannot subtract RationalTime with zero denominator".to_string(),
             ));
         }
-        let neg_rhs_num = i128::from(rhs.num)
-            .checked_neg()
-            .ok_or_else(|| CutError::InvalidTime("RationalTime subtraction overflow".to_string()))?;
+        let neg_rhs_num = i128::from(rhs.num).checked_neg().ok_or_else(|| {
+            CutError::InvalidTime("RationalTime subtraction overflow".to_string())
+        })?;
         let neg_rhs = normalize_i128(neg_rhs_num, i128::from(rhs.den))?;
         self.add(neg_rhs)
     }
@@ -207,7 +211,8 @@ pub fn frame_duration(fps_num: u32, fps_den: u32) -> RationalTime {
     if fps_num == 0 || fps_den == 0 {
         return RationalTime::zero();
     }
-    normalize_i128(i128::from(fps_den), i128::from(fps_num)).unwrap_or_else(|_| RationalTime::zero())
+    normalize_i128(i128::from(fps_den), i128::from(fps_num))
+        .unwrap_or_else(|_| RationalTime::zero())
 }
 
 /// Returns `true` if the frame rate uses NTSC drop-frame timecode (`29.97` or `59.94` fps).
@@ -358,8 +363,17 @@ mod tests {
 
         // NTSC 23.976 (24000/1001)
         let ntsc23976 = RationalTime::from_frames(24, 24_000, 1001).expect("23.976");
-        assert_eq!(ntsc23976, RationalTime { num: 1001, den: 1000 });
-        assert_eq!(frame_duration(24_000, 1001).to_fcpxml_string(), "1001/24000s");
+        assert_eq!(
+            ntsc23976,
+            RationalTime {
+                num: 1001,
+                den: 1000
+            }
+        );
+        assert_eq!(
+            frame_duration(24_000, 1001).to_fcpxml_string(),
+            "1001/24000s"
+        );
         assert!(!is_drop_frame(24_000, 1001));
 
         // NTSC 29.97 (30000/1001)

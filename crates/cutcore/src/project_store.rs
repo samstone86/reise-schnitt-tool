@@ -123,8 +123,9 @@ pub fn load_project(project_dir: impl AsRef<Path>) -> Result<ProjectFile> {
         Err(err) => return Err(CutError::io(&project_path, err)),
     };
 
-    let mut project: ProjectFile = serde_json::from_slice(&bytes)
-        .map_err(|err| CutError::serialization(format!("reading {}", project_path.display()), err))?;
+    let mut project: ProjectFile = serde_json::from_slice(&bytes).map_err(|err| {
+        CutError::serialization(format!("reading {}", project_path.display()), err)
+    })?;
 
     if project.schema_version != CURRENT_SCHEMA_VERSION {
         return Err(CutError::UnsupportedSchemaVersion {
@@ -212,8 +213,9 @@ pub fn save_cached_analysis(
     analysis: &ClipAnalysis,
 ) -> Result<()> {
     let path = analysis_cache_path(project_dir, clip_id);
-    let bytes = serde_json::to_vec_pretty(analysis)
-        .map_err(|err| CutError::serialization(format!("serializing analysis for {clip_id}"), err))?;
+    let bytes = serde_json::to_vec_pretty(analysis).map_err(|err| {
+        CutError::serialization(format!("serializing analysis for {clip_id}"), err)
+    })?;
 
     atomic_write(&path, &bytes)?;
     Ok(())
@@ -618,7 +620,10 @@ mod tests {
 
         // Sanitized path stays inside .cutcache/analysis/.
         let cache_path = analysis_cache_path(tmp.path(), "clip/001");
-        assert_eq!(cache_path.parent(), Some(analysis_dir(tmp.path()).as_path()));
+        assert_eq!(
+            cache_path.parent(),
+            Some(analysis_dir(tmp.path()).as_path())
+        );
 
         // Exact key hit.
         let hit = load_cached_analysis(tmp.path(), "clip/001", &key).expect("load hit");
@@ -699,7 +704,10 @@ mod tests {
         save_cached_probe(tmp.path(), "clip:001", &key, &meta).expect("save probe cache");
 
         let cache_path = probe_cache_path(tmp.path(), "clip:001");
-        assert_eq!(cache_path.parent(), Some(probe_cache_dir(tmp.path()).as_path()));
+        assert_eq!(
+            cache_path.parent(),
+            Some(probe_cache_dir(tmp.path()).as_path())
+        );
 
         // Exact key hit.
         let hit = load_cached_probe(tmp.path(), "clip:001", &key).expect("load hit");
@@ -739,15 +747,32 @@ mod tests {
 
     #[test]
     fn orientation_and_rational_time_helpers() {
-        assert_eq!(Orientation::from_dimensions(3840, 2160, 0), Orientation::Landscape);
-        assert_eq!(Orientation::from_dimensions(3840, 2160, 90), Orientation::Portrait);
-        assert_eq!(Orientation::from_dimensions(3840, 2160, -90), Orientation::Portrait);
-        assert_eq!(Orientation::from_dimensions(1080, 1920, 180), Orientation::Portrait);
-        assert_eq!(Orientation::from_dimensions(1080, 1080, 90), Orientation::Square);
+        assert_eq!(
+            Orientation::from_dimensions(3840, 2160, 0),
+            Orientation::Landscape
+        );
+        assert_eq!(
+            Orientation::from_dimensions(3840, 2160, 90),
+            Orientation::Portrait
+        );
+        assert_eq!(
+            Orientation::from_dimensions(3840, 2160, -90),
+            Orientation::Portrait
+        );
+        assert_eq!(
+            Orientation::from_dimensions(1080, 1920, 180),
+            Orientation::Portrait
+        );
+        assert_eq!(
+            Orientation::from_dimensions(1080, 1080, 90),
+            Orientation::Square
+        );
 
         assert_eq!(RationalTime::zero().to_fcpxml_string(), "0s");
         assert_eq!(
-            RationalTime::new(100, 25).expect("valid").to_fcpxml_string(),
+            RationalTime::new(100, 25)
+                .expect("valid")
+                .to_fcpxml_string(),
             "4/1s"
         );
         assert_eq!(

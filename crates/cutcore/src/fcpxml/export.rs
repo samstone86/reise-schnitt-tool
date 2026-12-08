@@ -91,8 +91,8 @@ pub fn build_passthrough_cut_plan(
 
         let in_point = RationalTime::from_seconds_snapped(start_secs, fps_num, fps_den)
             .unwrap_or_else(|_| RationalTime::zero());
-        let mut duration = RationalTime::from_seconds_snapped(dur_secs, fps_num, fps_den)
-            .unwrap_or(one_frame);
+        let mut duration =
+            RationalTime::from_seconds_snapped(dur_secs, fps_num, fps_den).unwrap_or(one_frame);
         if duration.num <= 0 {
             duration = one_frame;
         }
@@ -186,7 +186,12 @@ pub fn export_fcpxml(
         fps_num: timeline.fps_num,
         fps_den: timeline.fps_den,
     };
-    let seq_format_id = register_format(&mut formats, &mut format_ids, &mut next_res_id, seq_format_key);
+    let seq_format_id = register_format(
+        &mut formats,
+        &mut format_ids,
+        &mut next_res_id,
+        seq_format_key,
+    );
 
     // Collect distinct formats and assets referenced by the cut plan.
     let mut assets: Vec<AssetResource> = Vec::new();
@@ -240,8 +245,12 @@ pub fn export_fcpxml(
                 (seq_format_key, "0s".to_string(), false, 2, 48_000)
             };
 
-        let format_id =
-            register_format(&mut formats, &mut format_ids, &mut next_res_id, clip_format_key);
+        let format_id = register_format(
+            &mut formats,
+            &mut format_ids,
+            &mut next_res_id,
+            clip_format_key,
+        );
         let asset_id = format!("r{next_res_id}");
         next_res_id += 1;
 

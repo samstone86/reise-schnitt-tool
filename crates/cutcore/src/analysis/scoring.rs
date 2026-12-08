@@ -56,11 +56,8 @@ pub fn compute_window_quality_score(w: &TimeWindowMetrics) -> f32 {
 
     let sharpness = sanitize_unit(w.sharpness);
     let shake = sanitize_unit(w.shake_score);
-    let exposure_score = compute_exposure_score(
-        w.mean_luma,
-        w.clipped_black_ratio,
-        w.clipped_white_ratio,
-    );
+    let exposure_score =
+        compute_exposure_score(w.mean_luma, w.clipped_black_ratio, w.clipped_white_ratio);
 
     let weighted = 0.40 * sharpness + 0.30 * exposure_score + 0.30 * (1.0 - shake);
     sanitize_unit(weighted)
@@ -419,13 +416,19 @@ mod tests {
         overexposed.mean_luma = 0.96;
         overexposed.clipped_white_ratio = 0.70;
         let over_score = compute_window_quality_score(&overexposed);
-        assert!(over_score < 0.75, "overexposed score should be penalized: {over_score}");
+        assert!(
+            over_score < 0.75,
+            "overexposed score should be penalized: {over_score}"
+        );
 
         let mut shaky_blurry = good;
         shaky_blurry.sharpness = 0.1;
         shaky_blurry.shake_score = 0.9;
         let sb_score = compute_window_quality_score(&shaky_blurry);
-        assert!(sb_score < 0.40, "shaky+blurry score should be low: {sb_score}");
+        assert!(
+            sb_score < 0.40,
+            "shaky+blurry score should be low: {sb_score}"
+        );
     }
 
     #[test]
@@ -485,12 +488,18 @@ mod tests {
 
         let mut unprobed = make_clip(None, None);
         evaluate_clip_decision(&mut unprobed, &rules);
-        assert_eq!(unprobed.rejection_reasons, vec![RejectionReason::ProbeFailed]);
+        assert_eq!(
+            unprobed.rejection_reasons,
+            vec![RejectionReason::ProbeFailed]
+        );
         assert_eq!(unprobed.decision, ClipDecision::Rejected);
 
         let mut short_clip = make_clip(Some(sample_metadata(1.2)), None);
         evaluate_clip_decision(&mut short_clip, &rules);
-        assert_eq!(short_clip.rejection_reasons, vec![RejectionReason::TooShort]);
+        assert_eq!(
+            short_clip.rejection_reasons,
+            vec![RejectionReason::TooShort]
+        );
         assert_eq!(short_clip.decision, ClipDecision::Rejected);
 
         // source_bounds overrides metadata duration when present.
@@ -525,7 +534,9 @@ mod tests {
             )),
         );
         evaluate_clip_decision(&mut clip, &rules);
-        assert!(clip.rejection_reasons.contains(&RejectionReason::MostlyBlack));
+        assert!(clip
+            .rejection_reasons
+            .contains(&RejectionReason::MostlyBlack));
         assert_eq!(clip.decision, ClipDecision::Rejected);
 
         // MostlyFrozen (>= 75%)
@@ -543,7 +554,9 @@ mod tests {
             )),
         );
         evaluate_clip_decision(&mut clip, &rules);
-        assert!(clip.rejection_reasons.contains(&RejectionReason::MostlyFrozen));
+        assert!(clip
+            .rejection_reasons
+            .contains(&RejectionReason::MostlyFrozen));
 
         // TooBlurry (< 0.18)
         let mut blurry = good_video_window(0.0, 0.5);
@@ -588,7 +601,9 @@ mod tests {
             )),
         );
         evaluate_clip_decision(&mut clip, &rules);
-        assert!(clip.rejection_reasons.contains(&RejectionReason::Underexposed));
+        assert!(clip
+            .rejection_reasons
+            .contains(&RejectionReason::Underexposed));
 
         // Overexposed (luma > 0.88 or clipped_white > 0.45)
         let mut over = good_video_window(0.0, 0.5);
@@ -603,7 +618,9 @@ mod tests {
             )),
         );
         evaluate_clip_decision(&mut clip, &rules);
-        assert!(clip.rejection_reasons.contains(&RejectionReason::Overexposed));
+        assert!(clip
+            .rejection_reasons
+            .contains(&RejectionReason::Overexposed));
 
         // LowOverallQuality
         let mut strict_rules = CutRules::default();

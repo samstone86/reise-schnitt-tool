@@ -582,7 +582,10 @@ mod tests {
 
         // Clip 2 had no metadata -> ProbeFailed.
         assert_eq!(clips[2].decision, ClipDecision::Rejected);
-        assert_eq!(clips[2].rejection_reasons, vec![RejectionReason::ProbeFailed]);
+        assert_eq!(
+            clips[2].rejection_reasons,
+            vec![RejectionReason::ProbeFailed]
+        );
 
         let recorded = events.lock().expect("lock events");
         assert_eq!(recorded.len(), 2);
@@ -626,7 +629,8 @@ mod tests {
     #[test]
     fn analyze_clips_stops_cleanly_when_cancelled() {
         let tmp = TempDirGuard::new("analyze_cancel");
-        let _ = project_store::create_project("Analyze Cancel", tmp.path()).expect("create project");
+        let _ =
+            project_store::create_project("Analyze Cancel", tmp.path()).expect("create project");
 
         let mut clip = make_unprobed_clip("clip-c1", PathBuf::from("/clips/c1.mp4"));
         clip.metadata = Some(sample_meta());
@@ -692,6 +696,9 @@ mod tests {
             vec![RejectionReason::LowOverallQuality]
         );
         assert_eq!(clips[1].decision, ClipDecision::Keep);
-        assert_eq!(clips[1].rejection_reasons, vec![RejectionReason::ProbeFailed]);
+        assert_eq!(
+            clips[1].rejection_reasons,
+            vec![RejectionReason::ProbeFailed]
+        );
     }
 }

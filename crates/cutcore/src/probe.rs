@@ -57,7 +57,10 @@ pub fn probe_media(ffprobe_bin: &Path, media_path: &Path) -> Result<MediaMetadat
     }
 
     let stdout = String::from_utf8(output.stdout).map_err(|err| {
-        CutError::probe_failed(media_path, format!("ffprobe output is not valid UTF-8: {err}"))
+        CutError::probe_failed(
+            media_path,
+            format!("ffprobe output is not valid UTF-8: {err}"),
+        )
     })?;
 
     parse_ffprobe_json(&stdout, fallback_mtime).map_err(|err| match err {
@@ -343,8 +346,18 @@ fn extract_bit_depth(stream: &FfprobeStream) -> Option<u8> {
     }
     if matches!(
         pix_fmt.as_str(),
-        "yuv420p" | "yuvj420p" | "yuv422p" | "yuvj422p" | "yuv444p" | "yuvj444p" | "nv12" | "nv21"
-            | "rgb24" | "bgr24" | "rgba" | "bgra"
+        "yuv420p"
+            | "yuvj420p"
+            | "yuv422p"
+            | "yuvj422p"
+            | "yuv444p"
+            | "yuvj444p"
+            | "nv12"
+            | "nv21"
+            | "rgb24"
+            | "bgr24"
+            | "rgba"
+            | "bgra"
     ) {
         return Some(8);
     }
@@ -468,7 +481,10 @@ fn combine_make_model(make: Option<&str>, model: Option<&str>) -> Option<String>
 
     match (make_clean, model_clean) {
         (Some(mk), Some(md)) => {
-            if md.to_ascii_lowercase().starts_with(&mk.to_ascii_lowercase()) {
+            if md
+                .to_ascii_lowercase()
+                .starts_with(&mk.to_ascii_lowercase())
+            {
                 Some(md.to_string())
             } else {
                 Some(format!("{mk} {md}"))

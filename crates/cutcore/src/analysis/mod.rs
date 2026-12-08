@@ -13,10 +13,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::error::{CutError, Result};
 use crate::models::{Clip, ClipAnalysis};
 
-pub use audio::{analyze_audio_file, analyze_pcm_samples, AudioWindowMetrics, ANALYSIS_SAMPLE_RATE};
-pub use scoring::{
-    compute_window_quality_score, evaluate_clip_decision, merge_and_score_analysis,
+pub use audio::{
+    analyze_audio_file, analyze_pcm_samples, AudioWindowMetrics, ANALYSIS_SAMPLE_RATE,
 };
+pub use scoring::{compute_window_quality_score, evaluate_clip_decision, merge_and_score_analysis};
 pub use video::{
     analyze_grayscale_frames, analyze_video_file, VideoWindowMetrics, ANALYSIS_FPS,
     DEFAULT_WINDOW_SECS,

@@ -83,8 +83,7 @@ fn measure_selected_rms_db(clip: &Clip, selected_range: TimeRange) -> Option<f32
 mod tests {
     use super::*;
     use crate::models::{
-        AnalysisCacheKey, ClipAnalysis, ClipDecision, MediaMetadata, Orientation,
-        TimeWindowMetrics,
+        AnalysisCacheKey, ClipAnalysis, ClipDecision, MediaMetadata, Orientation, TimeWindowMetrics,
     };
     use std::path::PathBuf;
 
@@ -204,21 +203,13 @@ mod tests {
         let rules = AudioNormalizationRules::default(); // target -18.0 dB, max ±15.0 dB
 
         // Very quiet (-45.0 dB) wants +27.0 dB -> clamped to +15.0 dB.
-        let very_quiet = make_clip(
-            true,
-            vec![make_window(0.0, 4.0, Some(-45.0))],
-            Some(-45.0),
-        );
+        let very_quiet = make_clip(true, vec![make_window(0.0, 4.0, Some(-45.0))], Some(-45.0));
         let clamped_pos =
             compute_clip_gain_db(&very_quiet, full_range(), &rules).expect("clamped boost");
         assert!((clamped_pos - 15.0).abs() < 1e-5);
 
         // Very loud (-1.0 dB) wants -17.0 dB -> clamped to -15.0 dB.
-        let very_loud = make_clip(
-            true,
-            vec![make_window(0.0, 4.0, Some(-1.0))],
-            Some(-1.0),
-        );
+        let very_loud = make_clip(true, vec![make_window(0.0, 4.0, Some(-1.0))], Some(-1.0));
         let clamped_neg =
             compute_clip_gain_db(&very_loud, full_range(), &rules).expect("clamped attenuation");
         assert!((clamped_neg - (-15.0)).abs() < 1e-5);
@@ -229,11 +220,7 @@ mod tests {
         let rules = AudioNormalizationRules::default();
 
         // Silent clip (-96 dB) is below ACTIVE_AUDIO_FLOOR_DB (-60 dB).
-        let silent = make_clip(
-            true,
-            vec![make_window(0.0, 4.0, Some(-96.0))],
-            Some(-96.0),
-        );
+        let silent = make_clip(true, vec![make_window(0.0, 4.0, Some(-96.0))], Some(-96.0));
         assert_eq!(compute_clip_gain_db(&silent, full_range(), &rules), None);
 
         // No RMS measurements at all.
@@ -246,21 +233,13 @@ mod tests {
         let rules = AudioNormalizationRules::default();
 
         // has_audio == false
-        let muted = make_clip(
-            false,
-            vec![make_window(0.0, 4.0, Some(-24.0))],
-            Some(-24.0),
-        );
+        let muted = make_clip(false, vec![make_window(0.0, 4.0, Some(-24.0))], Some(-24.0));
         assert_eq!(compute_clip_gain_db(&muted, full_range(), &rules), None);
 
         // enabled == false
         let mut disabled_rules = AudioNormalizationRules::default();
         disabled_rules.enabled = false;
-        let normal = make_clip(
-            true,
-            vec![make_window(0.0, 4.0, Some(-24.0))],
-            Some(-24.0),
-        );
+        let normal = make_clip(true, vec![make_window(0.0, 4.0, Some(-24.0))], Some(-24.0));
         assert_eq!(
             compute_clip_gain_db(&normal, full_range(), &disabled_rules),
             None

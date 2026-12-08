@@ -112,7 +112,8 @@ pub fn import_fcpxml(xml: &str) -> Result<ImportedTimeline> {
                 match tag.as_str() {
                     "fcpxml" => {
                         found_fcpxml_root = true;
-                        fcpxml_version = get_attr(e, "version").unwrap_or_else(|| "1.9".to_string());
+                        fcpxml_version =
+                            get_attr(e, "version").unwrap_or_else(|| "1.9".to_string());
                         if !matches!(fcpxml_version.as_str(), "1.8" | "1.9" | "1.10" | "1.11") {
                             warnings.push(format!(
                                 "Unrecognized FCPXML version '{fcpxml_version}'; attempting best-effort import"
@@ -183,7 +184,8 @@ pub fn import_fcpxml(xml: &str) -> Result<ImportedTimeline> {
                 match tag.as_str() {
                     "fcpxml" => {
                         found_fcpxml_root = true;
-                        fcpxml_version = get_attr(e, "version").unwrap_or_else(|| "1.9".to_string());
+                        fcpxml_version =
+                            get_attr(e, "version").unwrap_or_else(|| "1.9".to_string());
                     }
                     "format" if in_resources => {
                         parse_format_element(e, &mut formats, &mut warnings);
@@ -270,9 +272,7 @@ pub fn import_fcpxml(xml: &str) -> Result<ImportedTimeline> {
         timeline_settings.fcpxml_version = fcpxml_version.clone();
     }
 
-    let seq_format = sequence_format_id
-        .as_deref()
-        .and_then(|id| formats.get(id));
+    let seq_format = sequence_format_id.as_deref().and_then(|id| formats.get(id));
 
     if let Some(fmt) = seq_format {
         if let Some(w) = fmt.width {
@@ -468,11 +468,7 @@ fn parse_asset_element(
     Some(id)
 }
 
-fn apply_media_rep(
-    e: &BytesStart<'_>,
-    asset_id: &str,
-    assets: &mut HashMap<String, ParsedAsset>,
-) {
+fn apply_media_rep(e: &BytesStart<'_>, asset_id: &str, assets: &mut HashMap<String, ParsedAsset>) {
     let Some(src) = get_attr(e, "src") else {
         return;
     };
@@ -673,8 +669,26 @@ mod tests {
         };
 
         let clips = vec![
-            make_clip("c1", r"C:\Clips\01_drohne_50fps.mp4", 3840, 2160, 50, 1, 8.0, true),
-            make_clip("c2", r"C:\Clips\02_handy_hochformat_öüä.mp4", 1080, 1920, 25, 1, 6.0, false),
+            make_clip(
+                "c1",
+                r"C:\Clips\01_drohne_50fps.mp4",
+                3840,
+                2160,
+                50,
+                1,
+                8.0,
+                true,
+            ),
+            make_clip(
+                "c2",
+                r"C:\Clips\02_handy_hochformat_öüä.mp4",
+                1080,
+                1920,
+                25,
+                1,
+                6.0,
+                false,
+            ),
         ];
 
         let plan = crate::models::CutPlan {
@@ -715,7 +729,9 @@ mod tests {
         assert!(xml.contains("frameDuration=\"1/50s\""));
         assert!(xml.contains("width=\"1080\" height=\"1920\""));
         // v1.10 uses <media-rep>
-        assert!(xml.contains("<media-rep kind=\"original-media\" src=\"file:///C:/Clips/01_drohne_50fps.mp4\"/>"));
+        assert!(xml.contains(
+            "<media-rep kind=\"original-media\" src=\"file:///C:/Clips/01_drohne_50fps.mp4\"/>"
+        ));
         assert!(xml.contains("<media-rep kind=\"original-media\" src=\"file:///C:/Clips/02_handy_hochformat_%C3%B6%C3%BC%C3%A4.mp4\"/>"));
         // Volume adjustment present for +6.2dB, omitted for 0.02dB
         assert!(xml.contains("<adjust-volume amount=\"+6.2dB\"/>"));
@@ -782,7 +798,10 @@ mod tests {
         let _ = fs::remove_file(&tmp_file);
 
         assert_eq!(imported.clips.len(), 2);
-        assert_eq!(imported.clips[0].source_path, PathBuf::from("/media/alpha.mp4"));
+        assert_eq!(
+            imported.clips[0].source_path,
+            PathBuf::from("/media/alpha.mp4")
+        );
         assert_eq!(imported.clips[0].timeline_index, 0);
         assert_eq!(
             imported.clips[0].source_bounds,
@@ -791,7 +810,10 @@ mod tests {
                 end_secs: 5.0
             })
         );
-        assert_eq!(imported.clips[1].source_path, PathBuf::from("/media/beta.mp4"));
+        assert_eq!(
+            imported.clips[1].source_path,
+            PathBuf::from("/media/beta.mp4")
+        );
         assert_eq!(imported.clips[1].timeline_index, 1);
         assert_eq!(
             imported.clips[1].source_bounds,

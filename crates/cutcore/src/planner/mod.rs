@@ -88,8 +88,10 @@ pub fn generate_cut_plan_from_parts(
             continue;
         };
 
-        let min_bound_exact = seconds_to_exact_frames(bounds.start_secs, timeline.fps_num, timeline.fps_den)?;
-        let max_bound_exact = seconds_to_exact_frames(bounds.end_secs, timeline.fps_num, timeline.fps_den)?;
+        let min_bound_exact =
+            seconds_to_exact_frames(bounds.start_secs, timeline.fps_num, timeline.fps_den)?;
+        let max_bound_exact =
+            seconds_to_exact_frames(bounds.end_secs, timeline.fps_num, timeline.fps_den)?;
 
         let min_bound_frames = (min_bound_exact - BOUND_FRAME_EPSILON).ceil().max(0.0) as i64;
         let max_bound_frames = (max_bound_exact + BOUND_FRAME_EPSILON).floor().max(0.0) as i64;
@@ -500,8 +502,8 @@ mod tests {
         rules.trim_mode = TrimMode::CleanEdges;
         rules.min_clip_duration_secs = 1.0;
 
-        let pal_plan = generate_cut_plan_from_parts(&pal_clips, &rules, &pal_timeline)
-            .expect("PAL plan");
+        let pal_plan =
+            generate_cut_plan_from_parts(&pal_clips, &rules, &pal_timeline).expect("PAL plan");
         assert_eq!(pal_plan.entries.len(), 10);
 
         let expected_pal_clip = RationalTime::from_frames(76, 25, 1).expect("76 frames");
@@ -520,8 +522,12 @@ mod tests {
         let ntsc_clip_secs = 90.0 * 1001.0 / 30_000.0;
         let ntsc_clips: Vec<Clip> = (0..20)
             .map(|i| {
-                let mut c =
-                    make_clip(&format!("ntsc_{i:02}"), ntsc_clip_secs, 2_000 + i as i64, None);
+                let mut c = make_clip(
+                    &format!("ntsc_{i:02}"),
+                    ntsc_clip_secs,
+                    2_000 + i as i64,
+                    None,
+                );
                 c.analysis = None;
                 c
             })
@@ -532,8 +538,8 @@ mod tests {
             fps_den: 1001,
             ..TimelineSettings::default()
         };
-        let ntsc_plan = generate_cut_plan_from_parts(&ntsc_clips, &rules, &ntsc_timeline)
-            .expect("NTSC plan");
+        let ntsc_plan =
+            generate_cut_plan_from_parts(&ntsc_clips, &rules, &ntsc_timeline).expect("NTSC plan");
         assert_eq!(ntsc_plan.entries.len(), 20);
 
         let expected_ntsc_clip = RationalTime::from_frames(90, 30_000, 1001).expect("90 frames");

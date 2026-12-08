@@ -173,16 +173,7 @@ pub fn analyze_video_file(
     cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
         .arg(source_path)
         .args([
-            "-an",
-            "-sn",
-            "-dn",
-            "-vf",
-            &vf_arg,
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "gray",
-            "pipe:1",
+            "-an", "-sn", "-dn", "-vf", &vf_arg, "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1",
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -651,8 +642,7 @@ fn estimate_shift_1d(prev: &[f32], curr: &[f32], max_radius: usize) -> f32 {
         // or equal score with smaller magnitude.
         let is_better = corr > best_score
             || (corr == best_score
-                && shift.unsigned_abs()
-                    < (best_idx as isize - radius as isize).unsigned_abs());
+                && shift.unsigned_abs() < (best_idx as isize - radius as isize).unsigned_abs());
         if is_better {
             best_score = corr;
             best_idx = idx;
@@ -763,12 +753,7 @@ mod tests {
 
     /// Builds a non-periodic textured virtual canvas and crops a `(width x height)` viewport
     /// at `(offset_x, offset_y)`. Non-periodic rectangles ensure unique 1D projection peaks.
-    fn textured_viewport(
-        width: usize,
-        height: usize,
-        offset_x: usize,
-        offset_y: usize,
-    ) -> Vec<u8> {
+    fn textured_viewport(width: usize, height: usize, offset_x: usize, offset_y: usize) -> Vec<u8> {
         let mut buf = vec![96u8; width * height];
         let rects: &[(usize, usize, usize, usize, u8)] = &[
             (18, 14, 10, 34, 220),
@@ -798,8 +783,14 @@ mod tests {
 
     #[test]
     fn target_dimensions_match_orientation_without_padding() {
-        assert_eq!(target_analysis_dimensions(Orientation::Landscape), (320, 180));
-        assert_eq!(target_analysis_dimensions(Orientation::Portrait), (180, 320));
+        assert_eq!(
+            target_analysis_dimensions(Orientation::Landscape),
+            (320, 180)
+        );
+        assert_eq!(
+            target_analysis_dimensions(Orientation::Portrait),
+            (180, 320)
+        );
         assert_eq!(target_analysis_dimensions(Orientation::Square), (240, 240));
     }
 
@@ -892,8 +883,7 @@ mod tests {
         let pan_metrics = analyze_grayscale_frames(&pan_refs, w, h, 4.0, 0.5);
 
         assert_eq!(pan_metrics.len(), 4);
-        let pan_avg_shake =
-            pan_metrics[1..].iter().map(|m| m.shake_score).sum::<f32>() / 3.0;
+        let pan_avg_shake = pan_metrics[1..].iter().map(|m| m.shake_score).sum::<f32>() / 3.0;
         let pan_avg_motion =
             pan_metrics.iter().map(|m| m.motion_amount).sum::<f32>() / pan_metrics.len() as f32;
 
@@ -917,8 +907,11 @@ mod tests {
         let shake_metrics = analyze_grayscale_frames(&shake_refs, w, h, 4.0, 0.5);
 
         assert_eq!(shake_metrics.len(), 4);
-        let jitter_avg_shake =
-            shake_metrics[1..].iter().map(|m| m.shake_score).sum::<f32>() / 3.0;
+        let jitter_avg_shake = shake_metrics[1..]
+            .iter()
+            .map(|m| m.shake_score)
+            .sum::<f32>()
+            / 3.0;
 
         assert!(
             jitter_avg_shake > 0.65,

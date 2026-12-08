@@ -127,7 +127,9 @@ pub fn path_to_file_url(path: &Path) -> Result<String> {
             return Ok(url);
         }
 
-        let trimmed = slash_normalized.strip_prefix('/').unwrap_or(&slash_normalized);
+        let trimmed = slash_normalized
+            .strip_prefix('/')
+            .unwrap_or(&slash_normalized);
         url.push('/');
         if !trimmed.is_empty() {
             encode_segments(trimmed, &mut url);
@@ -244,18 +246,13 @@ mod tests {
 
     #[test]
     fn windows_localhost_and_lowercase_drive() {
-        let decoded =
-            file_url_to_path("file://localhost/C:/Users/Max%20M%C3%BCller/clip%201.mp4")
-                .expect("decode localhost");
-        assert_eq!(
-            decoded,
-            PathBuf::from(r"C:\Users\Max Müller\clip 1.mp4")
-        );
+        let decoded = file_url_to_path("file://localhost/C:/Users/Max%20M%C3%BCller/clip%201.mp4")
+            .expect("decode localhost");
+        assert_eq!(decoded, PathBuf::from(r"C:\Users\Max Müller\clip 1.mp4"));
 
-        let lower = file_url_to_path(
-            "file:///c:/Users/tester/Videos/sample_project/clips/clip_01.mp4",
-        )
-        .expect("decode lowercase drive");
+        let lower =
+            file_url_to_path("file:///c:/Users/tester/Videos/sample_project/clips/clip_01.mp4")
+                .expect("decode lowercase drive");
         assert_eq!(
             lower,
             PathBuf::from(r"c:\Users\tester\Videos\sample_project\clips\clip_01.mp4")
