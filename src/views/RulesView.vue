@@ -14,7 +14,6 @@ const rulesForm = reactive<CutRules>(createDefaultCutRules());
 const timelineForm = reactive<TimelineSettings>(createDefaultTimelineSettings());
 const unlimitedMaxLength = ref(false);
 const maxLengthInput = ref(15);
-const savedNotice = ref<string | null>(null);
 
 function syncFromStore(): void {
   const srcRules = store.project?.rules ?? createDefaultCutRules();
@@ -73,6 +72,52 @@ const fpsPreset = computed({
   },
 });
 
+const hasLengthValidationError = computed(() => {
+  const min = Number(rulesForm.minClipDurationSecs);
+  if (!Number.isFinite(min) || min <= 0) {
+    return true;
+  }
+  if (unlimitedMaxLength.value) {
+    return false;
+  }
+  const max = Number(maxLengthInput.value);
+  return !Number.isFinite(max) || max <= 0 || max < min;
+});
+
+const hasUnsavedChanges = computed(() => {
+  const project = store.project;
+  if (!project) {
+    return false;
+  }
+
+  const srcRules = project.rules;
+  const srcTimeline = project.timeline;
+  const effectiveMaxLength = unlimitedMaxLength.value ? null : Number(maxLengthInput.value);
+
+  return (
+    rulesForm.trimMode !== srcRules.trimMode ||
+    Number(rulesForm.minClipDurationSecs) !== srcRules.minClipDurationSecs ||
+    effectiveMaxLength !== srcRules.maxClipDurationSecs ||
+    Number(rulesForm.minQualityScore) !== srcRules.minQualityScore ||
+    rulesForm.sortOrder !== srcRules.sortOrder ||
+    Number(rulesForm.seed) !== srcRules.seed ||
+    rulesForm.audioTrim.enabled !== srcRules.audioTrim.enabled ||
+    Number(rulesForm.audioTrim.speechPreRollSecs) !== srcRules.audioTrim.speechPreRollSecs ||
+    Number(rulesForm.audioTrim.speechSearchWindowSecs) !==
+      srcRules.audioTrim.speechSearchWindowSecs ||
+    rulesForm.audioTrim.removeEndClicks !== srcRules.audioTrim.removeEndClicks ||
+    rulesForm.audioTrim.protectSpeech !== srcRules.audioTrim.protectSpeech ||
+    rulesForm.audioNormalization.enabled !== srcRules.audioNormalization.enabled ||
+    Number(rulesForm.audioNormalization.targetRmsDb) !== srcRules.audioNormalization.targetRmsDb ||
+    Number(rulesForm.audioNormalization.maxGainDb) !== srcRules.audioNormalization.maxGainDb ||
+    Number(timelineForm.fpsNum) !== srcTimeline.fpsNum ||
+    Number(timelineForm.fpsDen) !== srcTimeline.fpsDen ||
+    Number(timelineForm.width) !== srcTimeline.width ||
+    Number(timelineForm.height) !== srcTimeline.height ||
+    timelineForm.fcpxmlVersion !== srcTimeline.fcpxmlVersion
+  );
+});
+
 async function saveSettings(): Promise<boolean> {
   const rulesPayload: CutRules = {
     trimMode: rulesForm.trimMode,
@@ -112,26 +157,27 @@ async function saveSettings(): Promise<boolean> {
 }
 
 async function handleSave(): Promise<void> {
-  savedNotice.value = null;
+  if (hasLengthValidationError.value) {
+    return;
+  }
+  store.clearStatus();
   const saved = await saveSettings();
   if (saved) {
-    savedNotice.value = 'Schnittregeln und Timeline-Einstellungen wurden gespeichert.';
+    store.setStatus('Schnittregeln und Timeline-Einstellungen wurden gespeichert.');
   }
 }
 
 async function handleGenerateCutPlan(): Promise<void> {
-  savedNotice.value = null;
+  if (hasLengthValidationError.value) {
+    return;
+  }
+  store.clearStatus();
   const saved = await saveSettings();
   if (!saved) {
     return;
   }
 
-  const ok = await store.generateCutPlan();
-  if (ok && store.project?.lastCutPlan) {
-    const entriesCount = store.project.lastCutPlan.entries.length;
-    const excludedCount = store.project.lastCutPlan.excludedClipIds.length;
-    savedNotice.value = `Schnittplan erstellt: ${entriesCount} Clips übernommen, ${excludedCount} ausgeschlossen.`;
-  }
+  await store.generateCutPlan();
 }
 </script>
 
@@ -143,16 +189,9 @@ async function handleGenerateCutPlan(): Promise<void> {
       class="alert alert-warning alert-soft sm:alert-horizontal"
     >
       <span>
-        Kein Projekt geöffnet. Sie können die Standardwerte einsehen, zum Speichern bitte zuerst im
-        Schritt „1. Projekt &amp; Import“ ein Projekt anlegen oder öffnen.
+        Kein Projekt geöffnet. Sie können die Standardwerte einsehen; zum Speichern legen oder
+        öffnen Sie bitte zuerst im Schritt „1. Projekt &amp; Import“ ein Projekt.
       </span>
-    </div>
-
-    <div v-if="savedNotice" role="alert" class="alert alert-success alert-soft sm:alert-horizontal">
-      <span>{{ savedNotice }}</span>
-      <button type="button" class="btn btn-sm btn-ghost" @click="savedNotice = null">
-        Schließen
-      </button>
     </div>
 
     <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -163,7 +202,7 @@ async function handleGenerateCutPlan(): Promise<void> {
 
           <fieldset class="fieldset">
             <legend class="fieldset-legend">Trimm-Modus</legend>
-            <select v-model="rulesForm.trimMode" class="select w-full">
+            <select v-model="rulesForm.trimMode" class="select w-full" :disabled="store.isBusy">
               <option value="cleanEdges">Anfang &amp; Ende säubern</option>
               <option value="bestWindow">Bestes Fenster</option>
             </select>
@@ -183,6 +222,7 @@ async function handleGenerateCutPlan(): Promise<void> {
                 max="60"
                 step="0.5"
                 class="input w-full"
+                :disabled="store.isBusy"
               />
             </fieldset>
 
@@ -195,19 +235,28 @@ async function handleGenerateCutPlan(): Promise<void> {
                 max="600"
                 step="1"
                 class="input w-full"
-                :disabled="unlimitedMaxLength"
+                :disabled="store.isBusy || unlimitedMaxLength"
               />
               <label class="label cursor-pointer justify-start gap-2">
-                <input v-model="unlimitedMaxLength" type="checkbox" class="toggle toggle-sm" />
+                <input
+                  v-model="unlimitedMaxLength"
+                  type="checkbox"
+                  class="toggle toggle-sm"
+                  :disabled="store.isBusy"
+                />
                 <span>Unbegrenzt</span>
               </label>
             </fieldset>
           </div>
 
+          <div v-if="hasLengthValidationError" role="alert" class="alert alert-warning alert-soft">
+            <span>Die maximale Cliplänge darf nicht kleiner als die minimale Cliplänge sein.</span>
+          </div>
+
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <fieldset class="fieldset">
               <legend class="fieldset-legend">
-                Min. Qualitäts-Score ({{ rulesForm.minQualityScore.toFixed(2) }})
+                Min. Qualitäts-Score ({{ Number(rulesForm.minQualityScore).toFixed(2) }})
               </legend>
               <input
                 v-model.number="rulesForm.minQualityScore"
@@ -216,13 +265,14 @@ async function handleGenerateCutPlan(): Promise<void> {
                 max="1"
                 step="0.05"
                 class="input w-full"
+                :disabled="store.isBusy"
               />
               <p class="label">Wertebereich 0,00 bis 1,00 (Standard: 0,35).</p>
             </fieldset>
 
             <fieldset class="fieldset">
               <legend class="fieldset-legend">Sortierung in der Timeline</legend>
-              <select v-model="rulesForm.sortOrder" class="select w-full">
+              <select v-model="rulesForm.sortOrder" class="select w-full" :disabled="store.isBusy">
                 <option value="chronological">Aufnahmezeit (chronologisch)</option>
                 <option value="timelineOrder">Timeline-Reihenfolge (Resolve-Import)</option>
                 <option value="score">Qualitäts-Score (absteigend)</option>
@@ -242,7 +292,12 @@ async function handleGenerateCutPlan(): Promise<void> {
 
             <label class="flex cursor-pointer items-center justify-between gap-4 py-1">
               <span class="text-sm">Audio-Analyse beim Trimmen berücksichtigen</span>
-              <input v-model="rulesForm.audioTrim.enabled" type="checkbox" class="toggle" />
+              <input
+                v-model="rulesForm.audioTrim.enabled"
+                type="checkbox"
+                class="toggle"
+                :disabled="store.isBusy"
+              />
             </label>
 
             <label class="flex cursor-pointer items-center justify-between gap-4 py-1">
@@ -251,7 +306,7 @@ async function handleGenerateCutPlan(): Promise<void> {
                 v-model="rulesForm.audioTrim.protectSpeech"
                 type="checkbox"
                 class="toggle"
-                :disabled="!rulesForm.audioTrim.enabled"
+                :disabled="store.isBusy || !rulesForm.audioTrim.enabled"
               />
             </label>
 
@@ -261,7 +316,7 @@ async function handleGenerateCutPlan(): Promise<void> {
                 v-model="rulesForm.audioTrim.removeEndClicks"
                 type="checkbox"
                 class="toggle"
-                :disabled="!rulesForm.audioTrim.enabled"
+                :disabled="store.isBusy || !rulesForm.audioTrim.enabled"
               />
             </label>
 
@@ -275,7 +330,7 @@ async function handleGenerateCutPlan(): Promise<void> {
                   max="5"
                   step="0.25"
                   class="input w-full"
-                  :disabled="!rulesForm.audioTrim.enabled"
+                  :disabled="store.isBusy || !rulesForm.audioTrim.enabled"
                 />
                 <p class="label">Standard: 1,0 s vor Sprache.</p>
               </fieldset>
@@ -289,7 +344,7 @@ async function handleGenerateCutPlan(): Promise<void> {
                   max="15"
                   step="0.5"
                   class="input w-full"
-                  :disabled="!rulesForm.audioTrim.enabled"
+                  :disabled="store.isBusy || !rulesForm.audioTrim.enabled"
                 />
                 <p class="label">Standard: erste 6,0 s.</p>
               </fieldset>
@@ -307,6 +362,7 @@ async function handleGenerateCutPlan(): Promise<void> {
                 v-model="rulesForm.audioNormalization.enabled"
                 type="checkbox"
                 class="toggle"
+                :disabled="store.isBusy"
               />
             </label>
 
@@ -320,7 +376,7 @@ async function handleGenerateCutPlan(): Promise<void> {
                   max="-6"
                   step="1"
                   class="input w-full"
-                  :disabled="!rulesForm.audioNormalization.enabled"
+                  :disabled="store.isBusy || !rulesForm.audioNormalization.enabled"
                 />
                 <p class="label">Empfohlen: -18 dB.</p>
               </fieldset>
@@ -334,7 +390,7 @@ async function handleGenerateCutPlan(): Promise<void> {
                   max="24"
                   step="1"
                   class="input w-full"
-                  :disabled="!rulesForm.audioNormalization.enabled"
+                  :disabled="store.isBusy || !rulesForm.audioNormalization.enabled"
                 />
                 <p class="label">Begrenzt Grundrauschen (Standard: 15 dB).</p>
               </fieldset>
@@ -351,7 +407,7 @@ async function handleGenerateCutPlan(): Promise<void> {
         <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
           <fieldset class="fieldset">
             <legend class="fieldset-legend">Timeline-FPS</legend>
-            <select v-model="fpsPreset" class="select w-full">
+            <select v-model="fpsPreset" class="select w-full" :disabled="store.isBusy">
               <option value="24/1">24 fps</option>
               <option value="25/1">25 fps (PAL / EU)</option>
               <option value="30000/1001">29,97 fps</option>
@@ -363,7 +419,7 @@ async function handleGenerateCutPlan(): Promise<void> {
 
           <fieldset class="fieldset">
             <legend class="fieldset-legend">Auflösung</legend>
-            <select v-model="resolutionPreset" class="select w-full">
+            <select v-model="resolutionPreset" class="select w-full" :disabled="store.isBusy">
               <option value="3840x2160">3840 × 2160 (4K UHD)</option>
               <option value="1920x1080">1920 × 1080 (Full HD)</option>
               <option value="2560x1440">2560 × 1440 (QHD)</option>
@@ -372,7 +428,11 @@ async function handleGenerateCutPlan(): Promise<void> {
 
           <fieldset class="fieldset">
             <legend class="fieldset-legend">FCPXML-Version</legend>
-            <select v-model="timelineForm.fcpxmlVersion" class="select w-full">
+            <select
+              v-model="timelineForm.fcpxmlVersion"
+              class="select w-full"
+              :disabled="store.isBusy"
+            >
               <option value="1.9">FCPXML 1.9 (DaVinci Resolve 21)</option>
               <option value="1.10">FCPXML 1.10</option>
               <option value="1.11">FCPXML 1.11</option>
@@ -380,22 +440,51 @@ async function handleGenerateCutPlan(): Promise<void> {
           </fieldset>
         </div>
 
-        <div class="card-actions flex-wrap justify-end gap-2 pt-4">
-          <button
-            type="button"
-            class="btn btn-secondary"
-            :disabled="!store.hasProject || store.isBusy"
-            @click="handleGenerateCutPlan"
-          >
-            Schnittplan berechnen
-          </button>
-          <button
-            type="submit"
-            class="btn btn-primary"
-            :disabled="!store.hasProject || store.isBusy"
-          >
-            Regeln &amp; Timeline speichern
-          </button>
+        <div class="card-actions flex-wrap items-center justify-between gap-2 pt-4">
+          <div class="flex flex-wrap items-center gap-2">
+            <span
+              v-if="store.hasProject && hasUnsavedChanges"
+              class="badge badge-soft badge-warning"
+            >
+              Ungespeicherte Änderungen
+            </span>
+            <button
+              v-if="store.hasProject && hasUnsavedChanges"
+              type="button"
+              class="btn btn-sm btn-ghost"
+              :disabled="store.isBusy"
+              @click="syncFromStore"
+            >
+              Zurücksetzen
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              v-if="store.hasProject && store.hasCutPlan"
+              type="button"
+              class="btn btn-outline"
+              :disabled="store.isBusy"
+              @click="store.setActiveTab('export')"
+            >
+              Weiter zu 4. Export
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary"
+              :disabled="!store.hasProject || store.isBusy || hasLengthValidationError"
+              @click="handleGenerateCutPlan"
+            >
+              Schnittplan berechnen
+            </button>
+            <button
+              type="submit"
+              class="btn btn-primary"
+              :disabled="!store.hasProject || store.isBusy || hasLengthValidationError"
+            >
+              Regeln &amp; Timeline speichern
+            </button>
+          </div>
         </div>
       </div>
     </section>

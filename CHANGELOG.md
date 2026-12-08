@@ -8,3 +8,4 @@
 - Implement recursive folder import, ffprobe metadata parsing, parallel 5-thumbnail generation with caching, and Sichten clip card grid with hover scrubbing
 - Implement parallel video/audio FFmpeg pipe analysis, quality scoring, auto-rejection, and analysis IPC/UI integration
 - Implement deterministic cut planner, CleanEdges/BestWindow trimming, speech pre-roll & end-click protection, O-Ton normalization, and IPC/UI integration
+- Polish Milestone 6 Vue + daisyUI UI across all 4 views with global status/cancel UX, sidecar warning, search, validation, and LGPL notice

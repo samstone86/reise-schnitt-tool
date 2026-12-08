@@ -37,10 +37,16 @@ function assertTauriRuntime(): void {
  */
 export function formatIpcError(err: unknown): string {
   if (typeof err === 'string' && err.trim().length > 0) {
-    return err;
+    return err.trim();
   }
   if (err instanceof Error && err.message.trim().length > 0) {
-    return err.message;
+    return err.message.trim();
+  }
+  if (typeof err === 'object' && err !== null && 'message' in err) {
+    const maybeMessage = (err as { message: unknown }).message;
+    if (typeof maybeMessage === 'string' && maybeMessage.trim().length > 0) {
+      return maybeMessage.trim();
+    }
   }
   return 'Ein unbekannter Fehler ist aufgetreten.';
 }

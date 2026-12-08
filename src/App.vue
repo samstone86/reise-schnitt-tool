@@ -9,6 +9,7 @@ import ExportView from '@/views/ExportView.vue';
 
 const store = useProjectStore();
 const licenseModalRef = ref<HTMLDialogElement | null>(null);
+const sidecarWarningDismissed = ref<boolean>(false);
 
 const tabs: Array<{ id: AppTab; label: string }> = [
   { id: 'import', label: '1. Projekt & Import' },
@@ -81,11 +82,23 @@ onUnmounted(() => {
             :key="tab.id"
             type="button"
             role="tab"
-            class="tab"
+            class="tab gap-1.5"
             :class="{ 'tab-active': store.activeTab === tab.id }"
             @click="store.setActiveTab(tab.id)"
           >
-            {{ tab.label }}
+            <span>{{ tab.label }}</span>
+            <span
+              v-if="tab.id === 'review' && store.totalClipCount > 0"
+              class="badge badge-xs badge-soft"
+            >
+              {{ store.totalClipCount }}
+            </span>
+            <span
+              v-else-if="tab.id === 'export' && store.hasCutPlan"
+              class="badge badge-xs badge-soft badge-primary"
+            >
+              {{ store.project?.lastCutPlan?.entries.length ?? 0 }}
+            </span>
           </button>
         </div>
       </div>
@@ -93,10 +106,48 @@ onUnmounted(() => {
 
     <!-- Hauptbereich -->
     <main class="mx-auto w-full max-w-6xl flex-1 space-y-4 px-4 py-6">
+      <!-- Sidecar-Warnung -->
+      <div
+        v-if="
+          store.appInfoLoaded &&
+          store.isTauri &&
+          !store.appInfo.sidecarAvailable &&
+          !sidecarWarningDismissed
+        "
+        role="alert"
+        class="alert alert-warning sm:alert-horizontal"
+      >
+        <span>
+          FFmpeg- und FFprobe-Sidecars wurden nicht gefunden. Metadaten-Auslesung, Vorschaubilder
+          und Bild-/Tonanalyse können erst ausgeführt werden, nachdem die Binaries installiert
+          wurden.
+        </span>
+        <div class="flex items-center gap-2">
+          <button type="button" class="btn btn-sm btn-outline" @click="openLicenseModal">
+            FFmpeg-Hinweise
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm btn-ghost"
+            @click="sidecarWarningDismissed = true"
+          >
+            Schließen
+          </button>
+        </div>
+      </div>
+
       <!-- Fehler-Banner -->
       <div v-if="store.errorMessage" role="alert" class="alert alert-error sm:alert-horizontal">
         <span>{{ store.errorMessage }}</span>
         <button type="button" class="btn btn-sm btn-ghost" @click="store.clearError()">
+          Schließen
+        </button>
+      </div>
+
+      <!-- Status-Banner -->
+      <div v-if="store.statusMessage" role="alert" class="alert alert-success sm:alert-horizontal">
+        <span>{{ store.statusMessage }}</span>
+        <button type="button" class="btn btn-sm btn-ghost" @click="store.clearStatus()">
           Schließen
         </button>
       </div>
@@ -122,8 +173,14 @@ onUnmounted(() => {
               {{ store.progress.currentFile }}
             </p>
           </div>
-          <button type="button" class="btn btn-sm btn-outline" @click="store.cancelJob()">
-            Abbrechen
+          <button
+            v-if="store.progress !== null"
+            type="button"
+            class="btn btn-sm btn-outline"
+            :disabled="store.isCancelling"
+            @click="store.cancelJob()"
+          >
+            {{ store.isCancelling ? 'Abbruch läuft…' : 'Abbrechen' }}
           </button>
         </div>
       </div>
@@ -143,7 +200,7 @@ onUnmounted(() => {
         <span>Version {{ store.appInfo.version }}</span>
         <span
           class="badge badge-xs"
-          :class="store.appInfo.sidecarAvailable ? 'badge-success' : 'badge-ghost'"
+          :class="store.appInfo.sidecarAvailable ? 'badge-success' : 'badge-warning'"
         >
           {{ store.appInfo.sidecarAvailable ? 'FFmpeg bereit' : 'FFmpeg nicht erkannt' }}
         </span>

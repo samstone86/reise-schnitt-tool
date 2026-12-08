@@ -46,11 +46,20 @@ export const useProjectStore = defineStore('project', () => {
   const lastExportPath = ref<string | null>(null);
   const isBusy = ref<boolean>(false);
   const busyLabel = ref<string | null>(null);
+  const isCancelling = ref<boolean>(false);
+  const appInfoLoaded = ref<boolean>(false);
   const isTauri = ref<boolean>(isTauriRuntime());
 
   let unlistenProgress: (() => void) | null = null;
 
   const hasProject = computed(() => project.value !== null);
+  const totalClipCount = computed(() => project.value?.clips.length ?? 0);
+  const activeClipCount = computed(
+    () => project.value?.clips.filter((clip) => clip.decision !== 'rejected').length ?? 0,
+  );
+  const hasCutPlan = computed(
+    () => project.value?.lastCutPlan !== null && project.value?.lastCutPlan !== undefined,
+  );
   const probedClipCount = computed(
     () => project.value?.clips.filter((clip) => clip.metadata !== null).length ?? 0,
   );
@@ -88,6 +97,10 @@ export const useProjectStore = defineStore('project', () => {
     errorMessage.value = message;
   }
 
+  function setStatus(message: string): void {
+    statusMessage.value = message;
+  }
+
   function setActiveTab(tab: AppTab): void {
     activeTab.value = tab;
   }
@@ -97,15 +110,23 @@ export const useProjectStore = defineStore('project', () => {
     try {
       const [info, existingProject] = await Promise.all([getAppInfoIpc(), getProjectStateIpc()]);
       appInfo.value = info;
+      appInfoLoaded.value = true;
       if (existingProject) {
         project.value = existingProject;
       }
       if (!unlistenProgress) {
         unlistenProgress = await listenJobProgress((event) => {
-          if (event.cancelled || (event.total > 0 && event.done >= event.total)) {
+          if (event.cancelled) {
+            statusMessage.value = 'Vorgang wurde abgebrochen.';
             progress.value = null;
             busyLabel.value = null;
             isBusy.value = false;
+            isCancelling.value = false;
+          } else if (event.total > 0 && event.done >= event.total) {
+            progress.value = null;
+            busyLabel.value = null;
+            isBusy.value = false;
+            isCancelling.value = false;
           } else {
             progress.value = event;
             isBusy.value = true;
@@ -128,14 +149,18 @@ export const useProjectStore = defineStore('project', () => {
     clearError();
     clearStatus();
     isBusy.value = true;
+    busyLabel.value = 'Projekt wird erstellt…';
     try {
-      project.value = await createProjectIpc(name, projectDir);
+      const created = await createProjectIpc(name, projectDir);
+      project.value = created;
       lastExportPath.value = null;
+      statusMessage.value = `Projekt „${created.name}“ wurde erstellt.`;
       return true;
     } catch (err) {
       errorMessage.value = formatIpcError(err);
       return false;
     } finally {
+      busyLabel.value = null;
       isBusy.value = false;
     }
   }
@@ -144,28 +169,36 @@ export const useProjectStore = defineStore('project', () => {
     clearError();
     clearStatus();
     isBusy.value = true;
+    busyLabel.value = 'Projekt wird geöffnet…';
     try {
-      project.value = await openProjectIpc(projectDir);
+      const opened = await openProjectIpc(projectDir);
+      project.value = opened;
       lastExportPath.value = null;
+      statusMessage.value = `Projekt „${opened.name}“ wurde geöffnet.`;
       return true;
     } catch (err) {
       errorMessage.value = formatIpcError(err);
       return false;
     } finally {
+      busyLabel.value = null;
       isBusy.value = false;
     }
   }
 
   async function saveProject(): Promise<boolean> {
     clearError();
+    clearStatus();
     isBusy.value = true;
+    busyLabel.value = 'Projekt wird gespeichert…';
     try {
       await saveProjectIpc();
+      statusMessage.value = 'Projekt wurde gespeichert.';
       return true;
     } catch (err) {
       errorMessage.value = formatIpcError(err);
       return false;
     } finally {
+      busyLabel.value = null;
       isBusy.value = false;
     }
   }
@@ -173,6 +206,7 @@ export const useProjectStore = defineStore('project', () => {
   async function updateRules(rules: CutRules): Promise<boolean> {
     clearError();
     isBusy.value = true;
+    busyLabel.value = 'Schnittregeln werden gespeichert…';
     try {
       project.value = await updateCutRulesIpc(rules);
       return true;
@@ -180,6 +214,7 @@ export const useProjectStore = defineStore('project', () => {
       errorMessage.value = formatIpcError(err);
       return false;
     } finally {
+      busyLabel.value = null;
       isBusy.value = false;
     }
   }
@@ -187,6 +222,7 @@ export const useProjectStore = defineStore('project', () => {
   async function updateTimeline(timeline: TimelineSettings): Promise<boolean> {
     clearError();
     isBusy.value = true;
+    busyLabel.value = 'Timeline-Einstellungen werden gespeichert…';
     try {
       project.value = await updateTimelineSettingsIpc(timeline);
       return true;
@@ -194,6 +230,7 @@ export const useProjectStore = defineStore('project', () => {
       errorMessage.value = formatIpcError(err);
       return false;
     } finally {
+      busyLabel.value = null;
       isBusy.value = false;
     }
   }
@@ -202,6 +239,7 @@ export const useProjectStore = defineStore('project', () => {
     clearError();
     clearStatus();
     isBusy.value = true;
+    busyLabel.value = 'FCPXML wird importiert…';
     try {
       const updated = await importFcpxmlIpc(fcpxmlPath);
       project.value = updated;
@@ -211,6 +249,7 @@ export const useProjectStore = defineStore('project', () => {
       errorMessage.value = formatIpcError(err);
       return false;
     } finally {
+      busyLabel.value = null;
       isBusy.value = false;
     }
   }
@@ -222,7 +261,9 @@ export const useProjectStore = defineStore('project', () => {
     clearError();
     clearStatus();
     progress.value = null;
+    isCancelling.value = false;
     isBusy.value = true;
+    busyLabel.value = 'Ordner werden importiert…';
     try {
       const updated = await importFoldersIpc(folderPaths);
       project.value = updated;
@@ -233,6 +274,8 @@ export const useProjectStore = defineStore('project', () => {
       return false;
     } finally {
       progress.value = null;
+      busyLabel.value = null;
+      isCancelling.value = false;
       isBusy.value = false;
     }
   }
@@ -241,7 +284,9 @@ export const useProjectStore = defineStore('project', () => {
     clearError();
     clearStatus();
     progress.value = null;
+    isCancelling.value = false;
     isBusy.value = true;
+    busyLabel.value = 'Metadaten & Vorschaubilder werden geladen…';
     try {
       const updated = await probeMissingClipsIpc();
       project.value = updated;
@@ -253,6 +298,7 @@ export const useProjectStore = defineStore('project', () => {
     } finally {
       progress.value = null;
       busyLabel.value = null;
+      isCancelling.value = false;
       isBusy.value = false;
     }
   }
@@ -261,8 +307,9 @@ export const useProjectStore = defineStore('project', () => {
     clearError();
     clearStatus();
     progress.value = null;
+    isCancelling.value = false;
     isBusy.value = true;
-    busyLabel.value = 'Bild- & Tonanalyse läuft...';
+    busyLabel.value = 'Bild- & Tonanalyse läuft…';
     try {
       const updated = await analyzeClipsIpc();
       project.value = updated;
@@ -276,6 +323,7 @@ export const useProjectStore = defineStore('project', () => {
     } finally {
       progress.value = null;
       busyLabel.value = null;
+      isCancelling.value = false;
       isBusy.value = false;
     }
   }
@@ -316,15 +364,20 @@ export const useProjectStore = defineStore('project', () => {
     clearError();
     clearStatus();
     isBusy.value = true;
+    busyLabel.value = 'FCPXML wird exportiert…';
     try {
       const exportedPath = await exportFcpxmlIpc(outputPath);
+      const refreshed = await getProjectStateIpc();
+      if (refreshed !== null) {
+        project.value = refreshed;
+      }
       lastExportPath.value = exportedPath;
-      statusMessage.value = `FCPXML erfolgreich exportiert: ${exportedPath}`;
       return exportedPath;
     } catch (err) {
       errorMessage.value = formatIpcError(err);
       return null;
     } finally {
+      busyLabel.value = null;
       isBusy.value = false;
     }
   }
@@ -342,9 +395,11 @@ export const useProjectStore = defineStore('project', () => {
 
   async function cancelJob(): Promise<void> {
     clearError();
+    isCancelling.value = true;
     try {
       await cancelCurrentJobIpc();
     } catch (err) {
+      isCancelling.value = false;
       errorMessage.value = formatIpcError(err);
     }
   }
@@ -359,8 +414,13 @@ export const useProjectStore = defineStore('project', () => {
     lastExportPath,
     isBusy,
     busyLabel,
+    isCancelling,
+    appInfoLoaded,
     isTauri,
     hasProject,
+    totalClipCount,
+    activeClipCount,
+    hasCutPlan,
     probedClipCount,
     analyzedClipCount,
     pendingAnalysisCount,
@@ -371,6 +431,7 @@ export const useProjectStore = defineStore('project', () => {
     clearError,
     clearStatus,
     setError,
+    setStatus,
     setActiveTab,
     createProject,
     openProject,

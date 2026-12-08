@@ -12,16 +12,48 @@ const emit = defineEmits<{
   decide: [clipId: string, decision: ClipDecision];
 }>();
 
-const REJECTION_REASON_LABELS: Record<RejectionReason, string> = {
-  tooShort: 'Zu kurz',
-  tooBlurry: 'Unscharf',
-  tooShaky: 'Verwackelt',
-  underexposed: 'Unterbelichtet',
-  overexposed: 'Überbelichtet',
-  mostlyBlack: 'Meist schwarz',
-  mostlyFrozen: 'Standbild',
-  lowOverallQuality: 'Geringe Qualität',
-  probeFailed: 'Metadaten-Fehler',
+interface RejectionReasonInfo {
+  label: string;
+  tooltip: string;
+}
+
+const REJECTION_REASON_INFO: Record<RejectionReason, RejectionReasonInfo> = {
+  tooShort: {
+    label: 'Zu kurz',
+    tooltip: 'Clip ist kürzer als die zulässige Mindestdauer.',
+  },
+  tooBlurry: {
+    label: 'Unscharf',
+    tooltip: 'Erkannte Bewegungs- oder Fokusunschärfe im Bild.',
+  },
+  tooShaky: {
+    label: 'Verwackelt',
+    tooltip: 'Starke Kamerabewegung bzw. Verwacklung erkannt.',
+  },
+  underexposed: {
+    label: 'Unterbelichtet',
+    tooltip: 'Bild ist überwiegend zu dunkel belichtet.',
+  },
+  overexposed: {
+    label: 'Überbelichtet',
+    tooltip: 'Bild enthält stark ausgebrannte, zu helle Bereiche.',
+  },
+  mostlyBlack: {
+    label: 'Meist schwarz',
+    tooltip: 'Clip besteht überwiegend aus schwarzen Bildern.',
+  },
+  mostlyFrozen: {
+    label: 'Standbild',
+    tooltip: 'Nahezu keine Bildänderung (Standbild oder eingefrorenes Video).',
+  },
+  lowOverallQuality: {
+    label: 'Geringe Qualität',
+    tooltip: 'Gesamtbewertung der Bild- und Tonanalyse liegt unter dem Schwellenwert.',
+  },
+  probeFailed: {
+    label: 'Metadaten-Fehler',
+    tooltip: 'Technische Metadaten konnten mit FFprobe nicht gelesen werden.',
+  },
 };
 
 const dateFormatter = new Intl.DateTimeFormat('de-DE', {
@@ -125,6 +157,7 @@ const scoreInfo = computed(() => {
   }
   return {
     label: `Score ${pct}`,
+    tooltip: `Qualitätsbewertung der Analyse (${pct} von 100 Punkten)`,
     colorClass,
   };
 });
@@ -152,8 +185,15 @@ const metadataLine = computed(() => {
   return parts.join(' · ');
 });
 
-const rejectionLabels = computed(() =>
-  props.clip.rejectionReasons.map((reason) => REJECTION_REASON_LABELS[reason] ?? reason),
+const rejectionBadges = computed(() =>
+  props.clip.rejectionReasons.map((reason) => {
+    const info = REJECTION_REASON_INFO[reason];
+    return {
+      reason,
+      label: info?.label ?? reason,
+      tooltip: info?.tooltip ?? reason,
+    };
+  }),
 );
 
 const cardStateClass = computed(() => {
@@ -242,8 +282,12 @@ function decide(decision: ClipDecision): void {
       </div>
 
       <!-- Score-Badge -->
-      <div v-if="scoreInfo" class="pointer-events-none absolute top-2 right-2">
-        <span class="badge badge-xs font-medium" :class="scoreInfo.colorClass">
+      <div v-if="scoreInfo" class="absolute top-2 right-2">
+        <span
+          class="badge badge-xs font-medium"
+          :class="scoreInfo.colorClass"
+          :title="scoreInfo.tooltip"
+        >
           {{ scoreInfo.label }}
         </span>
       </div>
@@ -290,25 +334,48 @@ function decide(decision: ClipDecision): void {
         <span v-if="resolutionFpsLabel" class="badge badge-soft badge-xs">
           {{ resolutionFpsLabel }}
         </span>
-        <span v-if="isHdr" class="badge badge-soft badge-accent badge-xs">HDR</span>
-        <span v-if="isPortrait" class="badge badge-soft badge-warning badge-xs">
+        <span
+          v-if="isHdr"
+          class="badge badge-soft badge-accent badge-xs"
+          title="High Dynamic Range – erweiterter Kontrast- und Farbumfang"
+        >
+          HDR
+        </span>
+        <span
+          v-if="isPortrait"
+          class="badge badge-soft badge-warning badge-xs"
+          title="Hochformat-Clip (9:16) – wird im 16:9-Schnitt gemäß der Hochformat-Regel eingepasst"
+        >
           Hochformat 9:16
         </span>
-        <span v-if="hasSpeech" class="badge badge-soft badge-info badge-xs">O-Ton / Sprache</span>
-        <span v-if="hasEndClick" class="badge badge-soft badge-warning badge-xs">End-Klick</span>
+        <span
+          v-if="hasSpeech"
+          class="badge badge-soft badge-info badge-xs"
+          title="Erkannter Originalton bzw. Sprache – wird beim Schnitt bevorzugt erhalten"
+        >
+          O-Ton / Sprache
+        </span>
+        <span
+          v-if="hasEndClick"
+          class="badge badge-soft badge-warning badge-xs"
+          title="Auffälliges Klick- oder Bediengeräusch am Clipende erkannt (wird ggf. gekürzt)"
+        >
+          End-Klick
+        </span>
       </div>
 
       <!-- Ablehnungsgründe & Probe-Fehler -->
       <div
-        v-if="rejectionLabels.length > 0 || clip.probeError"
+        v-if="rejectionBadges.length > 0 || clip.probeError"
         class="flex flex-wrap items-center gap-1.5"
       >
         <span
-          v-for="(label, idx) in rejectionLabels"
-          :key="`${label}-${idx}`"
+          v-for="(badge, idx) in rejectionBadges"
+          :key="`${badge.reason}-${idx}`"
           class="badge badge-soft badge-error badge-xs"
+          :title="badge.tooltip"
         >
-          {{ label }}
+          {{ badge.label }}
         </span>
         <span
           v-if="clip.probeError"
@@ -337,7 +404,7 @@ function decide(decision: ClipDecision): void {
           :disabled="disabled || clip.decision === 'keep'"
           @click="decide('keep')"
         >
-          Wieder aufnehmen
+          {{ clip.decision === 'rejected' ? 'Wieder aufnehmen' : 'Behalten' }}
         </button>
         <button
           type="button"

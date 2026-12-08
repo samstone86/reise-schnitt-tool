@@ -8,9 +8,7 @@ const store = useProjectStore();
 const newProjectName = ref('');
 const newProjectDir = ref('');
 const openProjectDir = ref('');
-const localStatusMessage = ref<string | null>(null);
 
-const activeStatusMessage = computed(() => localStatusMessage.value ?? store.statusMessage);
 const importSources = computed(() => store.project?.importSources ?? []);
 const activeClipsCount = computed(
   () => store.project?.clips.filter((clip) => clip.decision !== 'rejected').length ?? 0,
@@ -21,14 +19,9 @@ function getFileName(filePath: string): string {
   return parts[parts.length - 1] || filePath;
 }
 
-function dismissStatus(): void {
-  localStatusMessage.value = null;
-  store.clearStatus();
-}
-
 async function browseNewProjectDir(): Promise<void> {
   store.clearError();
-  dismissStatus();
+  store.clearStatus();
   try {
     const selected = await pickFolder('Ordner für neues Projekt wählen');
     if (selected) {
@@ -40,10 +33,9 @@ async function browseNewProjectDir(): Promise<void> {
 }
 
 async function handleCreateProject(): Promise<void> {
-  dismissStatus();
+  store.clearStatus();
   const ok = await store.createProject(newProjectName.value, newProjectDir.value);
   if (ok) {
-    localStatusMessage.value = `Projekt „${store.project?.name ?? ''}“ wurde erstellt.`;
     newProjectName.value = '';
     newProjectDir.value = '';
   }
@@ -51,7 +43,7 @@ async function handleCreateProject(): Promise<void> {
 
 async function browseOpenProjectDir(): Promise<void> {
   store.clearError();
-  dismissStatus();
+  store.clearStatus();
   try {
     const selected = await pickFolder('Bestehenden Projektordner wählen');
     if (selected) {
@@ -63,16 +55,13 @@ async function browseOpenProjectDir(): Promise<void> {
 }
 
 async function handleOpenProject(): Promise<void> {
-  dismissStatus();
-  const ok = await store.openProject(openProjectDir.value);
-  if (ok) {
-    localStatusMessage.value = `Projekt „${store.project?.name ?? ''}“ wurde geöffnet.`;
-  }
+  store.clearStatus();
+  await store.openProject(openProjectDir.value);
 }
 
 async function handleImportFcpxml(): Promise<void> {
   store.clearError();
-  dismissStatus();
+  store.clearStatus();
   try {
     const selected = await pickFcpxmlFile();
     if (selected) {
@@ -85,7 +74,7 @@ async function handleImportFcpxml(): Promise<void> {
 
 async function handleImportFolders(): Promise<void> {
   store.clearError();
-  dismissStatus();
+  store.clearStatus();
   try {
     const selected = await pickFolders('Medienordner zum Importieren wählen');
     if (selected.length > 0) {
@@ -97,12 +86,12 @@ async function handleImportFolders(): Promise<void> {
 }
 
 async function handleProbeMissingClips(): Promise<void> {
-  dismissStatus();
+  store.clearStatus();
   await store.probeMissingClips();
 }
 
 async function handleAnalyzeClips(): Promise<void> {
-  dismissStatus();
+  store.clearStatus();
   await store.analyzeClips();
 }
 </script>
@@ -114,15 +103,6 @@ async function handleAnalyzeClips(): Promise<void> {
         Browser-Vorschaumodus aktiv: Projektordner-Dialoge und lokale Speicherung stehen in der
         Desktop-App (Tauri) zur Verfügung.
       </span>
-    </div>
-
-    <div
-      v-if="activeStatusMessage"
-      role="alert"
-      class="alert alert-success alert-soft sm:alert-horizontal"
-    >
-      <span>{{ activeStatusMessage }}</span>
-      <button type="button" class="btn btn-sm btn-ghost" @click="dismissStatus">Schließen</button>
     </div>
 
     <section class="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -144,6 +124,7 @@ async function handleAnalyzeClips(): Promise<void> {
                 type="text"
                 class="input w-full"
                 placeholder="z. B. Norwegen-Reise 2026"
+                :disabled="store.isBusy"
                 required
               />
             </fieldset>
@@ -156,6 +137,7 @@ async function handleAnalyzeClips(): Promise<void> {
                   type="text"
                   class="input w-full"
                   placeholder="Pfad zum Projektordner"
+                  :disabled="store.isBusy"
                   required
                 />
                 <button
@@ -197,6 +179,7 @@ async function handleAnalyzeClips(): Promise<void> {
                   type="text"
                   class="input w-full"
                   placeholder="Pfad zum bestehenden Projektordner"
+                  :disabled="store.isBusy"
                   required
                 />
                 <button
@@ -347,6 +330,16 @@ async function handleAnalyzeClips(): Promise<void> {
             </ul>
           </div>
         </details>
+
+        <div v-if="store.project.clips.length > 0" class="card-actions justify-end pt-1">
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            @click="store.setActiveTab('review')"
+          >
+            Weiter zu 2. Sichten
+          </button>
+        </div>
       </div>
     </section>
 
@@ -369,7 +362,7 @@ async function handleAnalyzeClips(): Promise<void> {
           </p>
           <div class="card-actions items-center justify-between pt-2">
             <span v-if="!store.hasProject" class="text-xs text-base-content/60">
-              Bitte zuerst ein Projekt erstellen oder öffnen.
+              Bitte erstellen oder öffnen Sie zuerst ein Projekt.
             </span>
             <span v-else class="text-xs text-base-content/60">
               Mehrfachauswahl möglich (rekursiver Scan)
@@ -403,7 +396,7 @@ async function handleAnalyzeClips(): Promise<void> {
           </p>
           <div class="card-actions items-center justify-between pt-2">
             <span v-if="!store.hasProject" class="text-xs text-base-content/60">
-              Bitte zuerst ein Projekt erstellen oder öffnen.
+              Bitte erstellen oder öffnen Sie zuerst ein Projekt.
             </span>
             <span v-else class="text-xs text-base-content/60">
               Unterstützt DaVinci Resolve FCPXML 1.9 / 1.10

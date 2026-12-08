@@ -146,6 +146,16 @@ const totalDurationSecs = computed(() => {
   return exportRows.value.reduce((sum, row) => sum + row.durationSecs, 0);
 });
 
+const speechProtectedCount = computed(
+  () => exportRows.value.filter((row) => row.speechProtected).length,
+);
+const endClickTrimmedCount = computed(
+  () => exportRows.value.filter((row) => row.endClickTrimmed).length,
+);
+const normalizedClipCount = computed(
+  () => exportRows.value.filter((row) => row.gainDb !== null).length,
+);
+
 const canGenerateCutPlan = computed(() => store.hasProject && !store.isBusy);
 const canExport = computed(() => store.hasProject && exportRows.value.length > 0 && !store.isBusy);
 const canReveal = computed(() => store.lastExportPath !== null && !store.isBusy);
@@ -230,6 +240,16 @@ async function handleRevealExport(): Promise<void> {
         Schnittregeln ausgeschlossen oder sind zu kurz. Passen Sie im Tab „3. Schnittregeln“ die
         Schwellenwerte an oder markieren Sie gewünschte Clips im Tab „2. Sichten“.
       </span>
+      <div class="flex shrink-0 flex-wrap gap-2">
+        <button
+          type="button"
+          class="btn btn-sm"
+          :disabled="store.isBusy"
+          @click="store.setActiveTab('rules')"
+        >
+          Zu 3. Schnittregeln
+        </button>
+      </div>
     </div>
 
     <!-- Erfolgs-Banner nach FCPXML-Export -->
@@ -282,6 +302,30 @@ async function handleRevealExport(): Promise<void> {
               Im Ordner anzeigen
             </button>
           </div>
+        </div>
+
+        <div
+          v-if="store.hasProject && !hasCutPlan && exportRows.length > 0"
+          role="alert"
+          class="alert alert-info alert-soft"
+        >
+          <span>
+            Die Vorschau listet aktuell alle aktiven Clips ohne automatisches Trimmen oder
+            Pegel-Normalisierung. Über „Schnittplan berechnen“ oder „FCPXML exportieren“ werden Ihre
+            konfigurierten Schnittregeln angewendet.
+          </span>
+        </div>
+
+        <div v-if="usingCutPlan" class="flex flex-wrap items-center gap-2">
+          <span class="badge badge-soft badge-info badge-sm">
+            Sprachschutz: {{ speechProtectedCount }}
+          </span>
+          <span class="badge badge-soft badge-warning badge-sm">
+            Klick entfernt: {{ endClickTrimmedCount }}
+          </span>
+          <span class="badge badge-soft badge-neutral badge-sm">
+            Pegel angepasst: {{ normalizedClipCount }}
+          </span>
         </div>
 
         <div
@@ -341,13 +385,23 @@ async function handleRevealExport(): Promise<void> {
         </div>
 
         <div v-else class="card card-dash bg-base-100">
-          <div class="card-body items-center py-12 text-center">
+          <div class="card-body items-center gap-3 py-12 text-center">
             <h3 class="text-base font-semibold">Noch keine exportierbaren Clips vorhanden</h3>
             <p class="max-w-md text-sm text-base-content/70">
-              Importiere zuerst eine DaVinci-Resolve-Timeline (FCPXML) im Tab „1. Projekt &amp;
-              Import“ oder erstelle einen Schnittplan. Danach erscheinen hier alle übernommenen
-              Clips mit In/Out-Punkten, Dauer und Pegel-Hinweisen.
+              Importieren Sie zuerst Medienordner oder eine DaVinci-Resolve-Timeline (FCPXML) im Tab
+              „1. Projekt &amp; Import“ oder berechnen Sie einen Schnittplan. Danach erscheinen hier
+              alle übernommenen Clips mit In/Out-Punkten, Dauer und Pegel-Hinweisen.
             </p>
+            <div class="card-actions pt-2">
+              <button
+                type="button"
+                class="btn btn-sm btn-primary"
+                :disabled="store.isBusy"
+                @click="store.setActiveTab('import')"
+              >
+                Zu 1. Projekt &amp; Import
+              </button>
+            </div>
           </div>
         </div>
       </div>
