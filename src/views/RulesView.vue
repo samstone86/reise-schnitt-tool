@@ -200,13 +200,13 @@ async function handleGenerateCutPlan(): Promise<void> {
         <div class="card-body space-y-4">
           <h2 class="card-title">Schnitt- &amp; Qualitätsregeln</h2>
 
-          <fieldset class="fieldset">
+          <fieldset class="fieldset min-w-0">
             <legend class="fieldset-legend">Trimm-Modus</legend>
             <select v-model="rulesForm.trimMode" class="select w-full" :disabled="store.isBusy">
               <option value="cleanEdges">Anfang &amp; Ende säubern</option>
               <option value="bestWindow">Bestes Fenster</option>
             </select>
-            <p class="label">
+            <p class="text-xs leading-relaxed text-base-content/70">
               „Anfang &amp; Ende säubern“ behält den gesamten guten Clip; „Bestes Fenster“ wählt den
               stärksten zusammenhängenden Ausschnitt.
             </p>
@@ -267,7 +267,9 @@ async function handleGenerateCutPlan(): Promise<void> {
                 class="input w-full"
                 :disabled="store.isBusy"
               />
-              <p class="label">Wertebereich 0,00 bis 1,00 (Standard: 0,35).</p>
+              <p class="text-xs text-base-content/70">
+                Wertebereich 0,00 bis 1,00 (Standard: 0,35).
+              </p>
             </fieldset>
 
             <fieldset class="fieldset">
@@ -332,7 +334,7 @@ async function handleGenerateCutPlan(): Promise<void> {
                   class="input w-full"
                   :disabled="store.isBusy || !rulesForm.audioTrim.enabled"
                 />
-                <p class="label">Standard: 1,0 s vor Sprache.</p>
+                <p class="text-xs text-base-content/70">Standard: 1,0 s vor Sprache.</p>
               </fieldset>
 
               <fieldset class="fieldset">
@@ -346,7 +348,7 @@ async function handleGenerateCutPlan(): Promise<void> {
                   class="input w-full"
                   :disabled="store.isBusy || !rulesForm.audioTrim.enabled"
                 />
-                <p class="label">Standard: erste 6,0 s.</p>
+                <p class="text-xs text-base-content/70">Standard: erste 6,0 s.</p>
               </fieldset>
             </div>
           </fieldset>
@@ -378,7 +380,7 @@ async function handleGenerateCutPlan(): Promise<void> {
                   class="input w-full"
                   :disabled="store.isBusy || !rulesForm.audioNormalization.enabled"
                 />
-                <p class="label">Empfohlen: -18 dB.</p>
+                <p class="text-xs text-base-content/70">Empfohlen: -18 dB.</p>
               </fieldset>
 
               <fieldset class="fieldset">
@@ -392,7 +394,9 @@ async function handleGenerateCutPlan(): Promise<void> {
                   class="input w-full"
                   :disabled="store.isBusy || !rulesForm.audioNormalization.enabled"
                 />
-                <p class="label">Begrenzt Grundrauschen (Standard: 15 dB).</p>
+                <p class="text-xs text-base-content/70">
+                  Begrenzt Grundrauschen (Standard: 15 dB).
+                </p>
               </fieldset>
             </div>
           </fieldset>

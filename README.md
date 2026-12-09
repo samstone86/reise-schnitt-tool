@@ -1,4 +1,4 @@
-# Reise-Schnitt-Tool (Version 1)
+# Leonardo PreCut (Version 1)
 
 Lokale Offline-Desktop-Anwendung zur automatisierten Vorsortierung großer Reisevideo-Projekte (> 1 Stunde Gesamtlänge) mit framegenauem **FCPXML-1.9-Export für DaVinci Resolve 21 Free**.
 
@@ -161,7 +161,7 @@ Die CI-Pipeline führt bei jedem Push und Pull Request drei Stufen aus:
 
 ## Lizenz & FFmpeg-LGPL-Hinweis
 
-- Der eigene Anwendungscode von **Reise-Schnitt-Tool** steht unter der **MIT-Lizenz**.
+- Der eigene Anwendungscode von **Leonardo PreCut** steht unter der **MIT-Lizenz**.
 - Diese Anwendung verwendet **FFmpeg** und **FFprobe** ([ffmpeg.org](https://ffmpeg.org)), lizenziert unter der **GNU Lesser General Public License (LGPL) Version 2.1 oder neuer** (strikt ohne `--enable-gpl` und ohne `--enable-nonfree`). FFmpeg und FFprobe werden als eigenständige externe Programme aufgerufen und nicht statisch mit der Anwendung verknüpft.
 
 Vollständige Lizenzhinweise, Quellcode-Links, eine Anleitung zum Austausch der Sidecar-Binaries sowie die Auflistung aller verwendeten Open-Source-Bibliotheken finden Sie in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

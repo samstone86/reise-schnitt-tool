@@ -6,7 +6,7 @@ use tauri::{AppHandle, Manager};
 
 /// User-facing German LGPL notice for the bundled or system FFmpeg binaries.
 pub const FFMPEG_LGPL_NOTICE: &str = "\
-Reise-Schnitt-Tool verwendet FFmpeg und FFprobe (https://ffmpeg.org), lizenziert unter der \
+Leonardo PreCut verwendet FFmpeg und FFprobe (https://ffmpeg.org), lizenziert unter der \
 GNU Lesser General Public License (LGPL) Version 2.1 oder neuer (ohne GPL-Komponenten). \
 FFmpeg und FFprobe werden als eigenständige externe Programme aufgerufen und nicht statisch \
 mit der Anwendung verknüpft. Der zugehörige FFmpeg-Quellcode sowie Lizenzinformationen \

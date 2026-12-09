@@ -1,4 +1,4 @@
-//! Thin Tauri 2 backend shell for Reise-Schnitt-Tool.
+//! Thin Tauri 2 backend shell for Leonardo PreCut.
 //!
 //! All domain logic and persistence live in the `cutcore` crate. This crate
 //! manages desktop lifecycle, structured file logging, sidecar resolution,
@@ -105,7 +105,7 @@ pub fn emit_job_progress(app: &AppHandle, event: &JobProgressEvent) {
 /// and `stderr`. Returns the non-blocking writer guard when file logging is active.
 fn init_logging(app: &AppHandle) -> Option<WorkerGuard> {
     let env_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("info,reise_schnitt_tool_lib=debug,cutcore=debug"));
+        .unwrap_or_else(|_| EnvFilter::new("info,leonardo_precut_lib=debug,cutcore=debug"));
 
     let stderr_layer = fmt::layer().with_writer(std::io::stderr).with_target(true);
 
@@ -973,7 +973,7 @@ pub fn run() {
             info!(
                 version = %app.package_info().version,
                 sidecar_available = sidecar::check_sidecars_available(app.handle()),
-                "Reise-Schnitt-Tool backend initialized"
+                "Leonardo PreCut backend initialized"
             );
             Ok(())
         })
@@ -998,6 +998,6 @@ pub fn run() {
         .run(tauri::generate_context!());
 
     if let Err(err) = result {
-        eprintln!("Error while running Reise-Schnitt-Tool: {err}");
+        eprintln!("Error while running Leonardo PreCut: {err}");
     }
 }

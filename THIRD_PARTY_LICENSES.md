@@ -1,16 +1,16 @@
 # Third-Party Licenses & Notices
 
-**Reise-Schnitt-Tool** is licensed under the MIT License. It bundles or depends on the third-party open-source software listed below.
+**Leonardo PreCut** is licensed under the MIT License. It bundles or depends on the third-party open-source software listed below.
 
 ---
 
 ## 1. FFmpeg & FFprobe (GNU LGPL v2.1 or later)
 
-Reise-Schnitt-Tool uses **FFmpeg** and **FFprobe** (<https://ffmpeg.org>), licensed under the **GNU Lesser General Public License (LGPL) version 2.1 or later**.
+Leonardo PreCut uses **FFmpeg** and **FFprobe** (<https://ffmpeg.org>), licensed under the **GNU Lesser General Public License (LGPL) version 2.1 or later**.
 
 ### Key Compliance Facts
 
-- **External process execution only:** `ffmpeg` and `ffprobe` are executed strictly as standalone external sidecar executables (or via the system `PATH`). They are **never** statically or dynamically linked into the Reise-Schnitt-Tool binary.
+- **External process execution only:** `ffmpeg` and `ffprobe` are executed strictly as standalone external sidecar executables (or via the system `PATH`). They are **never** statically or dynamically linked into the Leonardo PreCut binary.
 - **Strictly LGPL builds (no GPL / no nonfree):** All bundled binaries are built or sourced strictly **without** `--enable-gpl` and **without** `--enable-nonfree`. The project's sidecar scripts (`scripts/fetch-ffmpeg-sidecars.mjs` and `scripts/build-ffmpeg-lgpl-macos.sh`) automatically verify the `-version` output and fail if either flag is present.
 - **Windows builds:** Downloaded from BtbN FFmpeg-Builds LGPL releases (`ffmpeg-master-latest-win64-lgpl.zip`, <https://github.com/BtbN/FFmpeg-Builds>).
 - **macOS builds:** Compiled directly from official FFmpeg source tarballs (<https://ffmpeg.org/releases/>) using `scripts/build-ffmpeg-lgpl-macos.sh` with `--disable-gpl --disable-nonfree`.
@@ -22,11 +22,11 @@ Reise-Schnitt-Tool uses **FFmpeg** and **FFprobe** (<https://ffmpeg.org>), licen
 
 ### In-App Notice (German)
 
-> Reise-Schnitt-Tool verwendet FFmpeg und FFprobe (https://ffmpeg.org), lizenziert unter der GNU Lesser General Public License (LGPL) Version 2.1 oder neuer (ohne GPL-Komponenten). FFmpeg und FFprobe werden als eigenständige externe Programme aufgerufen und nicht statisch mit der Anwendung verknüpft. Der zugehörige FFmpeg-Quellcode sowie Lizenzinformationen sind unter https://ffmpeg.org/download.html verfügbar.
+> Leonardo PreCut verwendet FFmpeg und FFprobe (https://ffmpeg.org), lizenziert unter der GNU Lesser General Public License (LGPL) Version 2.1 oder neuer (ohne GPL-Komponenten). FFmpeg und FFprobe werden als eigenständige externe Programme aufgerufen und nicht statisch mit der Anwendung verknüpft. Der zugehörige FFmpeg-Quellcode sowie Lizenzinformationen sind unter https://ffmpeg.org/download.html verfügbar.
 
 ### Replacing FFmpeg / FFprobe Binaries
 
-In accordance with the GNU LGPL, users may replace the `ffmpeg` and `ffprobe` binaries used by Reise-Schnitt-Tool with their own compatible builds:
+In accordance with the GNU LGPL, users may replace the `ffmpeg` and `ffprobe` binaries used by Leonardo PreCut with their own compatible builds:
 
 1. **Before building from source (`src-tauri/binaries/`):**
    Replace the target-triple-suffixed executables inside `src-tauri/binaries/`:
@@ -37,7 +37,7 @@ In accordance with the GNU LGPL, users may replace the `ffmpeg` and `ffprobe` bi
 2. **In an installed desktop bundle:**
    Replace the bundled `ffmpeg` / `ffprobe` executables located next to the main application executable or inside the application's `binaries/` resource directory.
 3. **Using system `PATH`:**
-   Remove the bundled `ffmpeg` and `ffprobe` sidecar executables from the application directory. Reise-Schnitt-Tool checks bundled sidecars first and automatically falls back to `ffmpeg` and `ffprobe` found on the system `PATH` (see `src-tauri/src/sidecar.rs`).
+   Remove the bundled `ffmpeg` and `ffprobe` sidecar executables from the application directory. Leonardo PreCut checks bundled sidecars first and automatically falls back to `ffmpeg` and `ffprobe` found on the system `PATH` (see `src-tauri/src/sidecar.rs`).
 
 ---
 

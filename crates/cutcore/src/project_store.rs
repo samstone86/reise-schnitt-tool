@@ -12,8 +12,39 @@ use crate::models::{
     AnalysisCacheKey, ClipAnalysis, MediaMetadata, ProjectFile, CURRENT_SCHEMA_VERSION,
 };
 
-/// Filename of the project document inside a project directory.
+/// Legacy filename of the project document inside a project directory.
 pub const PROJECT_FILE_NAME: &str = "project.json";
+
+/// Returns the sanitized project filename `project-<Projektname>.json` for a project name.
+///
+/// Whitespace and non-alphanumeric characters (except `-` and `_`) are collapsed into `-`.
+/// Falls back to `project.json` if the sanitized slug is empty.
+pub fn project_file_name_for_project(project_name: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_sep = false;
+
+    for ch in project_name.trim().chars() {
+        if ch.is_alphanumeric() {
+            slug.push(ch);
+            prev_sep = false;
+        } else if !slug.is_empty() && !prev_sep {
+            slug.push('-');
+            prev_sep = true;
+        }
+    }
+
+    let cleaned = slug.trim_matches(|c| c == '-' || c == '_');
+    if cleaned.is_empty() {
+        PROJECT_FILE_NAME.to_string()
+    } else {
+        format!("project-{cleaned}.json")
+    }
+}
+
+/// Returns `<project_dir>/project-<Projektname>.json`.
+pub fn project_file_path_for_name(project_dir: &Path, project_name: &str) -> PathBuf {
+    project_dir.join(project_file_name_for_project(project_name))
+}
 
 /// Hidden cache directory inside a project directory.
 pub const CACHE_DIR_NAME: &str = ".cutcache";
@@ -88,32 +119,87 @@ pub fn create_project(
     }
 
     let dir = project_dir.as_ref();
-    let project_path = project_file_path(dir);
+    let file_name = project_file_name_for_project(trimmed_name);
+    let project_path = dir.join(&file_name);
     if project_path.exists() {
         return Err(CutError::ProjectAlreadyExists(project_path));
     }
 
     ensure_project_directories(dir)?;
 
-    let project = ProjectFile::new(trimmed_name.to_string(), dir.to_path_buf());
+    let mut project = ProjectFile::new(trimmed_name.to_string(), dir.to_path_buf());
+    project.project_file_name = Some(file_name);
     save_project(&project)?;
 
     tracing::info!(
         project_name = %project.name,
         project_dir = %dir.display(),
+        project_file = %project_path.display(),
         "Created new project"
     );
 
     Ok(project)
 }
 
-/// Loads and validates `project.json` from `project_dir`.
+/// Resolves a project file path from either a direct `.json` file path or a project directory.
 ///
-/// Updates [`ProjectFile::project_dir`] to the opened directory so moved project
-/// folders save cleanly back to their current location.
-pub fn load_project(project_dir: impl AsRef<Path>) -> Result<ProjectFile> {
-    let dir = project_dir.as_ref();
-    let project_path = project_file_path(dir);
+/// When given a directory, searches for `project-*.json` files and falls back to legacy
+/// `project.json`. If multiple `project-*.json` files exist in the same directory, returns
+/// an error asking the caller to select the specific project file directly.
+fn resolve_project_file_path(path_or_dir: &Path) -> Result<(PathBuf, PathBuf)> {
+    let looks_like_json = path_or_dir
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+
+    if path_or_dir.is_file() || looks_like_json {
+        let dir = path_or_dir
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        return Ok((dir, path_or_dir.to_path_buf()));
+    }
+
+    let dir = path_or_dir.to_path_buf();
+    let mut named_files: Vec<PathBuf> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                if name.starts_with("project-") && name.ends_with(".json") {
+                    named_files.push(path);
+                }
+            }
+        }
+    }
+    named_files.sort();
+
+    if named_files.len() == 1 {
+        return Ok((dir, named_files.remove(0)));
+    }
+
+    let legacy_path = project_file_path(&dir);
+    if named_files.is_empty() {
+        return Ok((dir, legacy_path));
+    }
+
+    Err(CutError::InvalidProjectName(format!(
+        "Im Ordner '{}' befinden sich mehrere Projektdateien ({}). Bitte wählen Sie die gewünschte project-*.json-Datei direkt aus.",
+        dir.display(),
+        named_files.len()
+    )))
+}
+
+/// Loads and validates a project JSON file from either a direct `.json` path or a `project_dir`.
+///
+/// Updates [`ProjectFile::project_dir`] and [`ProjectFile::project_file_name`] to match the
+/// opened location so moved or legacy `project.json` files save cleanly back in place.
+pub fn load_project(path_or_dir: impl AsRef<Path>) -> Result<ProjectFile> {
+    let (dir, project_path) = resolve_project_file_path(path_or_dir.as_ref())?;
 
     let bytes = match fs::read(&project_path) {
         Ok(data) => data,
@@ -134,12 +220,17 @@ pub fn load_project(project_dir: impl AsRef<Path>) -> Result<ProjectFile> {
         });
     }
 
-    project.project_dir = dir.to_path_buf();
-    ensure_project_directories(dir)?;
+    project.project_dir = dir.clone();
+    project.project_file_name = project_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(ToOwned::to_owned);
+    ensure_project_directories(&dir)?;
 
     tracing::info!(
         project_name = %project.name,
         project_dir = %dir.display(),
+        project_file = %project_path.display(),
         clip_count = project.clips.len(),
         "Loaded project"
     );
@@ -147,9 +238,15 @@ pub fn load_project(project_dir: impl AsRef<Path>) -> Result<ProjectFile> {
     Ok(project)
 }
 
-/// Atomically persists `project` to `<project.project_dir>/project.json`.
+/// Atomically persists `project` to `<project.project_dir>/<project_file_name>`.
 pub fn save_project(project: &ProjectFile) -> Result<()> {
-    let project_path = project_file_path(&project.project_dir);
+    let file_name = project
+        .project_file_name
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| project_file_name_for_project(&project.name));
+    let project_path = project.project_dir.join(file_name);
     let bytes = serde_json::to_vec_pretty(project)
         .map_err(|err| CutError::serialization("serializing ProjectFile", err))?;
 
@@ -560,13 +657,17 @@ mod tests {
         let mut created = create_project("Alpen Tour", tmp.path()).expect("create project");
         assert_eq!(created.schema_version, CURRENT_SCHEMA_VERSION);
         assert_eq!(created.name, "Alpen Tour");
-        assert!(project_file_path(tmp.path()).is_file());
+        assert_eq!(
+            created.project_file_name.as_deref(),
+            Some("project-Alpen-Tour.json")
+        );
+        assert!(project_file_path_for_name(tmp.path(), "Alpen Tour").is_file());
         assert!(cache_dir(tmp.path()).is_dir());
         assert!(thumbnails_dir(tmp.path()).is_dir());
         assert!(analysis_dir(tmp.path()).is_dir());
 
-        // Creating again in the same directory must fail.
-        let dup = create_project("Duplicate", tmp.path());
+        // Creating again with the same name in the same directory must fail.
+        let dup = create_project("Alpen Tour", tmp.path());
         assert!(matches!(dup, Err(CutError::ProjectAlreadyExists(_))));
 
         // Modify and save atomically.
@@ -588,8 +689,37 @@ mod tests {
             .collect();
         assert!(leftover_tmps.is_empty());
 
-        let loaded = load_project(tmp.path()).expect("load project");
-        assert_eq!(loaded, created);
+        // Load by directory (finds the single project-*.json) AND by direct file path.
+        let loaded_by_dir = load_project(tmp.path()).expect("load project by dir");
+        assert_eq!(loaded_by_dir, created);
+
+        let direct_file = project_file_path_for_name(tmp.path(), "Alpen Tour");
+        let loaded_by_file = load_project(&direct_file).expect("load project by file");
+        assert_eq!(loaded_by_file, created);
+    }
+
+    #[test]
+    fn named_project_filename_sanitization_and_legacy_fallback() {
+        assert_eq!(
+            project_file_name_for_project("Elsas 2024"),
+            "project-Elsas-2024.json"
+        );
+        assert_eq!(
+            project_file_name_for_project("  Norwegen / Reise: 2026! "),
+            "project-Norwegen-Reise-2026.json"
+        );
+        assert_eq!(project_file_name_for_project("///"), "project.json");
+
+        // Legacy project.json remains loadable and saves back to project.json.
+        let tmp = TempDirGuard::new("legacy_project_json");
+        let legacy = ProjectFile::new("Altprojekt", tmp.path().to_path_buf());
+        let legacy_path = project_file_path(tmp.path());
+        let bytes = serde_json::to_vec_pretty(&legacy).expect("serialize legacy");
+        atomic_write(&legacy_path, &bytes).expect("write legacy");
+
+        let loaded = load_project(tmp.path()).expect("load legacy");
+        assert_eq!(loaded.name, "Altprojekt");
+        assert_eq!(loaded.project_file_name.as_deref(), Some("project.json"));
     }
 
     #[test]

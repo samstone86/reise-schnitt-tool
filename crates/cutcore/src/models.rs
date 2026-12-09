@@ -1,4 +1,4 @@
-//! Version 1 domain models for Reise-Schnitt-Tool.
+//! Version 1 domain models for Leonardo PreCut.
 //!
 //! All public structs and enums serialize using `camelCase` JSON keys to match
 //! the TypeScript frontend contract. Several fields (such as `motion_amount`,
@@ -22,8 +22,11 @@ pub struct ProjectFile {
     pub schema_version: u32,
     /// Human-readable project name.
     pub name: String,
-    /// Root directory containing `project.json` and `.cutcache/`.
+    /// Root directory containing `project-<Name>.json` (or legacy `project.json`) and `.cutcache/`.
     pub project_dir: PathBuf,
+    /// Actual filename of this project document inside `project_dir` (e.g. `project-Elsas-2024.json`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_file_name: Option<String>,
     /// Folders or Resolve FCPXML timelines imported into this project.
     pub import_sources: Vec<ImportSource>,
     /// All discovered clips with metadata, analysis, and user decisions.
@@ -43,6 +46,7 @@ impl ProjectFile {
             schema_version: CURRENT_SCHEMA_VERSION,
             name: name.into(),
             project_dir: project_dir.into(),
+            project_file_name: None,
             import_sources: Vec::new(),
             clips: Vec::new(),
             rules: CutRules::default(),

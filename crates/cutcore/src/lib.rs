@@ -1,4 +1,4 @@
-//! Pure Rust domain core for Reise-Schnitt-Tool.
+//! Pure Rust domain core for Leonardo PreCut.
 //!
 //! This crate has zero Tauri or UI dependencies so its models, persistence,
 //! analysis, trimming, and FCPXML engines can be tested and reused independently.

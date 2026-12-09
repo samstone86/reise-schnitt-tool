@@ -12,7 +12,12 @@
 - Add Milestone 7 LGPL FFmpeg sidecar scripts, GitHub Actions CI/build workflow, README, and third-party license notices
 - Add automatic build version bumping (`scripts/bump-version.mjs`) in GitHub Actions before desktop bundling
 
+### Changed
+- Rebrand application, identifiers, icons, CI artifacts, and documentation to **Leonardo PreCut** with a new custom app logo
+- Name project files `project-<Projektname>.json` (with backward-compatible support for legacy `project.json` and direct `.json` file picker)
+
 ### Fixed
+- Fix Trimm-Modus select/fieldset horizontal overflow caused by non-wrapping daisyUI `.label` hint text in `RulesView.vue` and `ImportView.vue`
 - Apply rustfmt formatting across Rust workspace to satisfy CI formatting checks
 - Fix byte iteration in FNV-1a clip hash and remove unused workspace dependency `anyhow`
 - Resolve all Clippy warnings across `cutcore` library and tests

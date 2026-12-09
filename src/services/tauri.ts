@@ -102,6 +102,24 @@ export async function pickFolders(title: string): Promise<string[]> {
 }
 
 /**
+ * Opens a native file selection dialog for Leonardo PreCut project JSON files.
+ */
+export async function pickProjectFile(): Promise<string | null> {
+  assertTauriRuntime();
+  const selected = await openDialog({
+    directory: false,
+    multiple: false,
+    title: 'Projektdatei (project-*.json) auswählen',
+    filters: [{ name: 'Leonardo PreCut Projekt', extensions: ['json'] }],
+  });
+
+  if (typeof selected === 'string') {
+    return selected;
+  }
+  return null;
+}
+
+/**
  * Opens a native file selection dialog for DaVinci Resolve FCPXML files.
  */
 export async function pickFcpxmlFile(): Promise<string | null> {

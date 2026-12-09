@@ -180,6 +180,7 @@ export interface ProjectFile {
   schemaVersion: number;
   name: string;
   projectDir: string;
+  projectFileName?: string | null;
   importSources: ImportSource[];
   clips: Clip[];
   rules: CutRules;

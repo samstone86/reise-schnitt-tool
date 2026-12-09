@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useProjectStore } from '@/stores/projectStore';
-import { formatIpcError, pickFcpxmlFile, pickFolder, pickFolders } from '@/services/tauri';
+import {
+  formatIpcError,
+  pickFcpxmlFile,
+  pickFolder,
+  pickFolders,
+  pickProjectFile,
+} from '@/services/tauri';
 
 const store = useProjectStore();
 
@@ -41,11 +47,19 @@ async function handleCreateProject(): Promise<void> {
   }
 }
 
-async function browseOpenProjectDir(): Promise<void> {
+const previewProjectFileName = computed(() => {
+  const slug = newProjectName.value
+    .trim()
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^[-_]+|[-_]+$/g, '');
+  return slug ? `project-${slug}.json` : 'project-<Projektname>.json';
+});
+
+async function browseOpenProjectFile(): Promise<void> {
   store.clearError();
   store.clearStatus();
   try {
-    const selected = await pickFolder('Bestehenden Projektordner wählen');
+    const selected = await pickProjectFile();
     if (selected) {
       openProjectDir.value = selected;
     }
@@ -111,7 +125,7 @@ async function handleAnalyzeClips(): Promise<void> {
         <div class="card-body">
           <h2 class="card-title">Neues Projekt anlegen</h2>
           <p class="text-sm text-base-content/70">
-            Legt eine <code>project.json</code> sowie den lokalen Cache-Ordner
+            Legt <code>{{ previewProjectFileName }}</code> sowie den lokalen Cache-Ordner
             <code>.cutcache/</code> im gewählten Verzeichnis an. Quelldateien werden niemals
             verändert.
           </p>
@@ -149,7 +163,7 @@ async function handleAnalyzeClips(): Promise<void> {
                   Ordner wählen…
                 </button>
               </div>
-              <p class="label">Wird bei Bedarf automatisch angelegt.</p>
+              <p class="text-xs text-base-content/70">Wird bei Bedarf automatisch angelegt.</p>
             </fieldset>
 
             <div class="card-actions justify-end pt-2">
@@ -166,19 +180,20 @@ async function handleAnalyzeClips(): Promise<void> {
         <div class="card-body">
           <h2 class="card-title">Bestehendes Projekt öffnen</h2>
           <p class="text-sm text-base-content/70">
-            Öffnet ein vorhandenes Reise-Schnitt-Projekt anhand seines Projektordners mit
-            gespeicherter <code>project.json</code>.
+            Öffnet ein vorhandenes Leonardo-PreCut-Projekt über seine
+            <code>project-*.json</code>-Datei (oder über einen Projektordner mit gespeicherter
+            Projektdatei).
           </p>
 
           <form class="mt-2 space-y-3" @submit.prevent="handleOpenProject">
-            <fieldset class="fieldset">
-              <legend class="fieldset-legend">Projektordner</legend>
+            <fieldset class="fieldset min-w-0">
+              <legend class="fieldset-legend">Projektdatei oder Projektordner</legend>
               <div class="flex flex-col gap-2 sm:flex-row">
                 <input
                   v-model="openProjectDir"
                   type="text"
                   class="input w-full"
-                  placeholder="Pfad zum bestehenden Projektordner"
+                  placeholder="Pfad zur project-*.json oder zum Projektordner"
                   :disabled="store.isBusy"
                   required
                 />
@@ -186,12 +201,15 @@ async function handleAnalyzeClips(): Promise<void> {
                   type="button"
                   class="btn shrink-0"
                   :disabled="store.isBusy"
-                  @click="browseOpenProjectDir"
+                  @click="browseOpenProjectFile"
                 >
-                  Ordner wählen…
+                  Datei wählen…
                 </button>
               </div>
-              <p class="label">Muss eine gültige project.json enthalten.</p>
+              <p class="text-xs text-base-content/70">
+                Unterstützt <code>project-&lt;Projektname&gt;.json</code> sowie ältere
+                <code>project.json</code>-Dateien.
+              </p>
             </fieldset>
 
             <div class="card-actions justify-end pt-2">

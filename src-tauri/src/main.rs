@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    reise_schnitt_tool_lib::run();
+    leonardo_precut_lib::run();
 }

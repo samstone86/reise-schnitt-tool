@@ -161,7 +161,7 @@ pub fn export_fcpxml(
     }
 
     let safe_project_name = if project_name.trim().is_empty() {
-        "Reise-Schnitt"
+        "Leonardo PreCut"
     } else {
         project_name.trim()
     };

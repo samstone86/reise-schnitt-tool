@@ -1,13 +1,13 @@
 [package]
-name = "reise-schnitt-tool"
+name = "leonardo-precut"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Tauri 2 desktop shell for Reise-Schnitt-Tool"
+description = "Tauri 2 desktop shell for Leonardo PreCut"
 
 [lib]
-name = "reise_schnitt_tool_lib"
+name = "leonardo_precut_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

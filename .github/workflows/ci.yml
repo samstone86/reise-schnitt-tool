@@ -105,15 +105,15 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             bundles: msi,nsis
-            artifact_name: reise-schnitt-tool-windows-x64
+            artifact_name: leonardo-precut-windows-x64
           - os: macos-latest
             target: aarch64-apple-darwin
             bundles: dmg
-            artifact_name: reise-schnitt-tool-macos-arm64
+            artifact_name: leonardo-precut-macos-arm64
           - os: macos-latest
             target: x86_64-apple-darwin
             bundles: dmg
-            artifact_name: reise-schnitt-tool-macos-x64
+            artifact_name: leonardo-precut-macos-x64
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository

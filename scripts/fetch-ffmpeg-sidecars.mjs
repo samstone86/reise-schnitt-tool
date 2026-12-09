@@ -213,7 +213,7 @@ async function downloadFile(url, destinationPath) {
   const response = await fetch(url, {
     redirect: 'follow',
     headers: {
-      'User-Agent': 'reise-schnitt-tool-sidecar-fetcher',
+      'User-Agent': 'leonardo-precut-sidecar-fetcher',
     },
   });
 

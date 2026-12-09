@@ -6,6 +6,7 @@ import ImportView from '@/views/ImportView.vue';
 import ReviewView from '@/views/ReviewView.vue';
 import RulesView from '@/views/RulesView.vue';
 import ExportView from '@/views/ExportView.vue';
+import logoUrl from '@/assets/logo.png';
 
 const store = useProjectStore();
 const licenseModalRef = ref<HTMLDialogElement | null>(null);
@@ -57,7 +58,14 @@ onUnmounted(() => {
     <!-- Header -->
     <header class="navbar border-b border-base-300 bg-base-200 px-4">
       <div class="navbar-start gap-3">
-        <span class="text-lg font-semibold tracking-tight">Reise-Schnitt-Tool</span>
+        <div class="flex items-center gap-2.5">
+          <img
+            :src="logoUrl"
+            alt="Leonardo PreCut Logo"
+            class="h-8 w-8 rounded-lg object-cover shadow-sm"
+          />
+          <span class="text-lg font-semibold tracking-tight">Leonardo PreCut</span>
+        </div>
         <span
           class="badge badge-sm"
           :class="store.project ? 'badge-soft badge-primary' : 'badge-ghost'"
