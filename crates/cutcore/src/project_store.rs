@@ -221,9 +221,14 @@ pub fn save_cached_analysis(
     Ok(())
 }
 
+/// Current probe cache schema version; increment whenever `MediaMetadata` gains new probed fields.
+const CURRENT_PROBE_CACHE_VERSION: u32 = 2;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CachedProbe {
+    #[serde(default)]
+    probe_version: u32,
     cache_key: AnalysisCacheKey,
     metadata: MediaMetadata,
 }
@@ -257,11 +262,11 @@ pub fn load_cached_probe(
         }
     };
 
-    if cached.cache_key != *expected_key {
+    if cached.probe_version != CURRENT_PROBE_CACHE_VERSION || cached.cache_key != *expected_key {
         tracing::debug!(
             clip_id = %clip_id,
             path = %path.display(),
-            "Probe cache invalidated due to changed file metadata"
+            "Probe cache invalidated due to version or changed file metadata"
         );
         return Ok(None);
     }
@@ -278,6 +283,7 @@ pub fn save_cached_probe(
 ) -> Result<()> {
     let path = probe_cache_path(project_dir, clip_id);
     let payload = CachedProbe {
+        probe_version: CURRENT_PROBE_CACHE_VERSION,
         cache_key: cache_key.clone(),
         metadata: metadata.clone(),
     };
@@ -496,6 +502,7 @@ mod tests {
                     longitude: -21.9426,
                     altitude: Some(14.0),
                 }),
+                timecode: Some("11:42:07:00".to_string()),
             }),
             thumbnails: vec![PathBuf::from(".cutcache/thumbnails/clip-001_0.jpg")],
             analysis: Some(sample_analysis(cache_key)),
@@ -693,6 +700,7 @@ mod tests {
                 longitude: 8.5417,
                 altitude: Some(408.0),
             }),
+            timecode: None,
         };
 
         // Missing file -> Ok(None).

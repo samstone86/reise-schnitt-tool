@@ -568,6 +568,7 @@ mod tests {
                 creation_time: None,
                 camera_model: None,
                 gps: None,
+                timecode: None,
             }),
             thumbnails: Vec::new(),
             analysis: None,
@@ -639,14 +640,16 @@ mod tests {
 <fcpxml version=\"1.9\">
     <resources>
         <format id=\"r1\" name=\"FFVideoFormat1080p25\" frameDuration=\"1/25s\" width=\"1920\" height=\"1080\" colorSpace=\"1-1-1 (Rec. 709)\"/>
-        <asset id=\"r2\" name=\"Strand 1\" src=\"file:///C:/Reise/Strand%201.mp4\" start=\"0s\" duration=\"10/1s\" hasVideo=\"1\" format=\"r1\" hasAudio=\"1\" audioSources=\"1\" audioChannels=\"2\" audioRate=\"48000\"/>
+        <asset id=\"r2\" name=\"Strand 1\" start=\"0s\" duration=\"10/1s\" hasVideo=\"1\" videoSources=\"1\" format=\"r1\" hasAudio=\"1\" audioSources=\"1\" audioChannels=\"2\" audioRate=\"48000\">
+            <media-rep kind=\"original-media\" src=\"file:///C:/Reise/Strand%201.mp4\"/>
+        </asset>
     </resources>
     <library>
         <event name=\"Sommerurlaub\">
             <project name=\"Sommerurlaub\">
                 <sequence format=\"r1\" duration=\"3/1s\" tcStart=\"0s\" tcFormat=\"NDF\">
                     <spine>
-                        <asset-clip name=\"Strand 1\" ref=\"r2\" offset=\"0s\" start=\"1/1s\" duration=\"3/1s\" tcFormat=\"NDF\">
+                        <asset-clip name=\"Strand 1\" ref=\"r2\" offset=\"0s\" start=\"1/1s\" duration=\"3/1s\" format=\"r1\" tcFormat=\"NDF\" enabled=\"1\">
                             <adjust-volume amount=\"-3.5dB\"/>
                         </asset-clip>
                     </spine>
@@ -657,6 +660,67 @@ mod tests {
 </fcpxml>
 ";
         assert_eq!(xml, expected);
+    }
+
+    #[test]
+    fn embedded_timecode_offsets_asset_and_clip_start_and_roundtrips() {
+        let timeline = TimelineSettings {
+            fps_num: 60,
+            fps_den: 1,
+            width: 3840,
+            height: 2160,
+            fcpxml_version: "1.9".to_string(),
+        };
+
+        let mut clip = make_clip(
+            "dji-1",
+            r"D:\Videoschnitt\DJI_0154.MP4",
+            2688,
+            1512,
+            60_000,
+            1001,
+            30.0,
+            true,
+        );
+        if let Some(meta) = clip.metadata.as_mut() {
+            meta.timecode = Some("01:00:00:00".to_string());
+        }
+
+        let plan = crate::models::CutPlan {
+            created_at: chrono::Utc::now(),
+            seed: 1,
+            timeline: timeline.clone(),
+            total_duration: RationalTime::from_frames(600, 60, 1).expect("10s"),
+            entries: vec![CutEntry {
+                clip_id: "dji-1".to_string(),
+                source_path: PathBuf::from(r"D:\Videoschnitt\DJI_0154.MP4"),
+                in_point: RationalTime::from_frames(120, 60, 1).expect("2s"),
+                duration: RationalTime::from_frames(600, 60, 1).expect("10s"),
+                timeline_offset: RationalTime::zero(),
+                gain_db: None,
+                speech_protected: false,
+                end_click_trimmed: false,
+            }],
+            excluded_clip_ids: Vec::new(),
+        };
+
+        let xml = export_fcpxml("DJI Test", &timeline, &plan, &[clip]).expect("export");
+        assert_xml_well_formed(&xml);
+        // 01:00:00:00 @ 60000/1001 NDF = 216000 * 1001 / 60000 = 18018/5s
+        assert!(xml.contains("start=\"18018/5s\""));
+        assert!(xml.contains("videoSources=\"1\""));
+        assert!(xml.contains(
+            "<media-rep kind=\"original-media\" src=\"file:///D:/Videoschnitt/DJI_0154.MP4\"/>"
+        ));
+        // Clip start = 18018/5s + 2/1s = 18028/5s
+        assert!(xml.contains("start=\"18028/5s\""));
+
+        // Round-trip import resolves relative source_bounds back to [2.0, 12.0].
+        let imported = import_fcpxml_str(&xml).expect("import");
+        assert_eq!(imported.clips.len(), 1);
+        let bounds = imported.clips[0].source_bounds.expect("bounds");
+        assert!((bounds.start_secs - 2.0).abs() < 1e-6);
+        assert!((bounds.end_secs - 12.0).abs() < 1e-6);
     }
 
     #[test]

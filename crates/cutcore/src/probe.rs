@@ -135,6 +135,7 @@ pub fn parse_ffprobe_json(
     let creation_time = extract_creation_time(format_tags, video_tags).or(fallback_mtime);
     let camera_model = extract_camera_model(format_tags, video_tags);
     let gps = extract_gps(format_tags, video_tags);
+    let timecode = extract_timecode(&parsed.streams, format_tags, video_tags);
 
     Ok(MediaMetadata {
         duration_secs,
@@ -153,6 +154,7 @@ pub fn parse_ffprobe_json(
         creation_time,
         camera_model,
         gps,
+        timecode,
     })
 }
 
@@ -178,6 +180,8 @@ struct FfprobeStream {
     codec_type: Option<String>,
     #[serde(default)]
     codec_name: Option<String>,
+    #[serde(default)]
+    codec_tag_string: Option<String>,
     #[serde(default)]
     width: Option<u32>,
     #[serde(default)]
@@ -469,6 +473,51 @@ fn extract_camera_model(
             if !trimmed.is_empty() {
                 return Some(trimmed.to_string());
             }
+        }
+    }
+
+    None
+}
+
+fn extract_timecode(
+    streams: &[FfprobeStream],
+    format_tags: Option<&HashMap<String, String>>,
+    video_tags: Option<&HashMap<String, String>>,
+) -> Option<String> {
+    for stream in streams {
+        let is_tmcd = stream
+            .codec_tag_string
+            .as_deref()
+            .is_some_and(|tag| tag.eq_ignore_ascii_case("tmcd"))
+            || stream
+                .codec_name
+                .as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case("tmcd"));
+        if is_tmcd {
+            if let Some(tc) = get_tag_ci(&stream.tags, "timecode")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return Some(tc.to_string());
+            }
+        }
+    }
+
+    if let Some(tags) = video_tags {
+        if let Some(tc) = get_tag_ci(tags, "timecode")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(tc.to_string());
+        }
+    }
+
+    if let Some(tags) = format_tags {
+        if let Some(tc) = get_tag_ci(tags, "timecode")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(tc.to_string());
         }
     }
 

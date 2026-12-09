@@ -10,7 +10,7 @@ use quick_xml::Writer;
 use crate::error::{CutError, Result};
 use crate::models::{Clip, ClipDecision, CutEntry, CutPlan, TimelineSettings};
 use crate::project_store::atomic_write;
-use crate::time::{frame_duration, is_drop_frame, RationalTime};
+use crate::time::{frame_duration, is_drop_frame, parse_smpte_timecode, RationalTime};
 use crate::url_codec::path_to_file_url;
 
 /// Fallback clip duration in seconds when neither `source_bounds` nor `metadata` is available.
@@ -39,7 +39,10 @@ struct AssetResource {
     name: String,
     src_url: String,
     format_id: String,
+    start: RationalTime,
+    start_str: String,
     duration: String,
+    tc_format: &'static str,
     has_audio: bool,
     audio_channels: u8,
     audio_rate: u32,
@@ -138,15 +141,11 @@ pub fn export_fcpxml(
     clips: &[Clip],
 ) -> Result<String> {
     let version = timeline.fcpxml_version.trim();
-    let uses_media_rep = match version {
-        "1.9" => false,
-        "1.10" | "1.11" => true,
-        other => {
-            return Err(CutError::FcpxmlExport(format!(
-                "Unsupported FCPXML version '{other}' (supported: 1.9, 1.10, 1.11)"
-            )));
-        }
-    };
+    if !matches!(version, "1.9" | "1.10" | "1.11") {
+        return Err(CutError::FcpxmlExport(format!(
+            "Unsupported FCPXML version '{version}' (supported: 1.9, 1.10, 1.11)"
+        )));
+    }
 
     if timeline.fps_num == 0 || timeline.fps_den == 0 {
         return Err(CutError::FcpxmlExport(format!(
@@ -195,10 +194,10 @@ pub fn export_fcpxml(
 
     // Collect distinct formats and assets referenced by the cut plan.
     let mut assets: Vec<AssetResource> = Vec::new();
-    let mut asset_ids_by_path: HashMap<PathBuf, String> = HashMap::new();
+    let mut asset_index_by_path: HashMap<PathBuf, usize> = HashMap::new();
 
     for entry in &plan.entries {
-        if asset_ids_by_path.contains_key(&entry.source_path) {
+        if asset_index_by_path.contains_key(&entry.source_path) {
             continue;
         }
 
@@ -207,43 +206,80 @@ pub fn export_fcpxml(
             .copied()
             .or_else(|| clips_by_path.get(entry.source_path.as_path()).copied());
 
-        let (clip_format_key, asset_duration, has_audio, audio_channels, audio_rate) =
-            if let Some(meta) = clip_opt.and_then(|c| c.metadata.as_ref()) {
-                let (eff_w, eff_h) = effective_dimensions(meta.width, meta.height, meta.rotation);
-                let width = if eff_w > 0 { eff_w } else { timeline.width };
-                let height = if eff_h > 0 { eff_h } else { timeline.height };
-                let fps_num = if meta.fps_num > 0 {
-                    meta.fps_num
-                } else {
-                    timeline.fps_num
-                };
-                let fps_den = if meta.fps_den > 0 {
-                    meta.fps_den
-                } else {
-                    timeline.fps_den
-                };
-                let dur = if meta.duration_secs.is_finite() && meta.duration_secs > 0.0 {
-                    RationalTime::from_seconds_snapped(meta.duration_secs, fps_num, fps_den)
-                        .unwrap_or_else(|_| RationalTime::zero())
-                        .to_fcpxml_string()
-                } else {
-                    "0s".to_string()
-                };
-                (
-                    FormatKey {
-                        width,
-                        height,
-                        fps_num,
-                        fps_den,
-                    },
-                    dur,
-                    meta.has_audio,
-                    meta.audio_channels.unwrap_or(2),
-                    meta.audio_sample_rate.unwrap_or(48_000),
-                )
+        let (
+            clip_format_key,
+            asset_start,
+            asset_tc_format,
+            asset_duration,
+            has_audio,
+            audio_channels,
+            audio_rate,
+        ) = if let Some(meta) = clip_opt.and_then(|c| c.metadata.as_ref()) {
+            let (eff_w, eff_h) = effective_dimensions(meta.width, meta.height, meta.rotation);
+            let width = if eff_w > 0 { eff_w } else { timeline.width };
+            let height = if eff_h > 0 { eff_h } else { timeline.height };
+            let fps_num = if meta.fps_num > 0 {
+                meta.fps_num
             } else {
-                (seq_format_key, "0s".to_string(), false, 2, 48_000)
+                timeline.fps_num
             };
+            let fps_den = if meta.fps_den > 0 {
+                meta.fps_den
+            } else {
+                timeline.fps_den
+            };
+            let (start_tc, tc_fmt) = meta
+                .timecode
+                .as_deref()
+                .and_then(|tc| parse_smpte_timecode(tc, fps_num, fps_den))
+                .map(|(rt, is_df)| (rt, if is_df { "DF" } else { "NDF" }))
+                .unwrap_or_else(|| {
+                    (
+                        RationalTime::zero(),
+                        if is_drop_frame(fps_num, fps_den) {
+                            "DF"
+                        } else {
+                            "NDF"
+                        },
+                    )
+                });
+            let dur = if meta.duration_secs.is_finite() && meta.duration_secs > 0.0 {
+                RationalTime::from_seconds_snapped(meta.duration_secs, fps_num, fps_den)
+                    .unwrap_or_else(|_| RationalTime::zero())
+                    .to_fcpxml_string()
+            } else {
+                "0s".to_string()
+            };
+            (
+                FormatKey {
+                    width,
+                    height,
+                    fps_num,
+                    fps_den,
+                },
+                start_tc,
+                tc_fmt,
+                dur,
+                meta.has_audio,
+                meta.audio_channels.unwrap_or(2),
+                meta.audio_sample_rate.unwrap_or(48_000),
+            )
+        } else {
+            let tc_fmt = if is_drop_frame(seq_format_key.fps_num, seq_format_key.fps_den) {
+                "DF"
+            } else {
+                "NDF"
+            };
+            (
+                seq_format_key,
+                RationalTime::zero(),
+                tc_fmt,
+                "0s".to_string(),
+                false,
+                2,
+                48_000,
+            )
+        };
 
         let format_id = register_format(
             &mut formats,
@@ -256,18 +292,23 @@ pub fn export_fcpxml(
 
         let src_url = path_to_file_url(&entry.source_path)?;
         let clip_name = clip_display_name(&entry.source_path);
+        let start_str = asset_start.to_fcpxml_string();
 
+        let idx = assets.len();
         assets.push(AssetResource {
-            id: asset_id.clone(),
+            id: asset_id,
             name: clip_name,
             src_url,
             format_id,
+            start: asset_start,
+            start_str,
             duration: asset_duration,
+            tc_format: asset_tc_format,
             has_audio,
             audio_channels,
             audio_rate,
         });
-        asset_ids_by_path.insert(entry.source_path.clone(), asset_id);
+        asset_index_by_path.insert(entry.source_path.clone(), idx);
     }
 
     // Precompute exact rational timeline offsets and total sequence duration.
@@ -318,12 +359,10 @@ pub fn export_fcpxml(
         let mut elem = BytesStart::new("asset");
         elem.push_attribute(("id", asset.id.as_str()));
         elem.push_attribute(("name", asset.name.as_str()));
-        if !uses_media_rep {
-            elem.push_attribute(("src", asset.src_url.as_str()));
-        }
-        elem.push_attribute(("start", "0s"));
+        elem.push_attribute(("start", asset.start_str.as_str()));
         elem.push_attribute(("duration", asset.duration.as_str()));
         elem.push_attribute(("hasVideo", "1"));
+        elem.push_attribute(("videoSources", "1"));
         elem.push_attribute(("format", asset.format_id.as_str()));
 
         let channels_str = asset.audio_channels.to_string();
@@ -335,16 +374,12 @@ pub fn export_fcpxml(
             elem.push_attribute(("audioRate", rate_str.as_str()));
         }
 
-        if uses_media_rep {
-            write_event(&mut writer, Event::Start(elem))?;
-            let mut media_rep = BytesStart::new("media-rep");
-            media_rep.push_attribute(("kind", "original-media"));
-            media_rep.push_attribute(("src", asset.src_url.as_str()));
-            write_event(&mut writer, Event::Empty(media_rep))?;
-            write_event(&mut writer, Event::End(BytesEnd::new("asset")))?;
-        } else {
-            write_event(&mut writer, Event::Empty(elem))?;
-        }
+        write_event(&mut writer, Event::Start(elem))?;
+        let mut media_rep = BytesStart::new("media-rep");
+        media_rep.push_attribute(("kind", "original-media"));
+        media_rep.push_attribute(("src", asset.src_url.as_str()));
+        write_event(&mut writer, Event::Empty(media_rep))?;
+        write_event(&mut writer, Event::End(BytesEnd::new("asset")))?;
     }
 
     write_event(&mut writer, Event::End(BytesEnd::new("resources")))?;
@@ -370,25 +405,29 @@ pub fn export_fcpxml(
     write_event(&mut writer, Event::Start(BytesStart::new("spine")))?;
 
     for (entry, offset) in plan.entries.iter().zip(entry_offsets.iter()) {
-        let Some(asset_id) = asset_ids_by_path.get(&entry.source_path) else {
+        let Some(&asset_idx) = asset_index_by_path.get(&entry.source_path) else {
             return Err(CutError::FcpxmlExport(format!(
                 "Internal error: missing asset ID for '{}'",
                 entry.source_path.display()
             )));
         };
+        let asset = &assets[asset_idx];
 
         let clip_name = clip_display_name(&entry.source_path);
         let offset_str = offset.to_fcpxml_string();
-        let start_str = entry.in_point.to_fcpxml_string();
+        let clip_start = asset.start.add(entry.in_point)?;
+        let start_str = clip_start.to_fcpxml_string();
         let duration_str = entry.duration.to_fcpxml_string();
 
         let mut clip_tag = BytesStart::new("asset-clip");
         clip_tag.push_attribute(("name", clip_name.as_str()));
-        clip_tag.push_attribute(("ref", asset_id.as_str()));
+        clip_tag.push_attribute(("ref", asset.id.as_str()));
         clip_tag.push_attribute(("offset", offset_str.as_str()));
         clip_tag.push_attribute(("start", start_str.as_str()));
         clip_tag.push_attribute(("duration", duration_str.as_str()));
-        clip_tag.push_attribute(("tcFormat", tc_format));
+        clip_tag.push_attribute(("format", asset.format_id.as_str()));
+        clip_tag.push_attribute(("tcFormat", asset.tc_format));
+        clip_tag.push_attribute(("enabled", "1"));
 
         let volume_db = entry
             .gain_db

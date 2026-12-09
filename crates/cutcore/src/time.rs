@@ -224,6 +224,67 @@ pub const fn is_drop_frame(fps_num: u32, fps_den: u32) -> bool {
     fps_den == 1001 && (fps_num == 30_000 || fps_num == 60_000)
 }
 
+/// Parses an embedded SMPTE timecode (`HH:MM:SS:FF` or drop-frame `HH:MM:SS;FF`) into a
+/// reduced [`RationalTime`] at `(fps_num, fps_den)` along with a `is_drop_frame` flag.
+///
+/// Returns `None` if the timecode string is malformed or the frame rate is invalid.
+pub fn parse_smpte_timecode(tc: &str, fps_num: u32, fps_den: u32) -> Option<(RationalTime, bool)> {
+    if fps_num == 0 || fps_den == 0 {
+        return None;
+    }
+
+    let trimmed = tc.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let (hms_part, ff_part, is_df) = if let Some((left, right)) = trimmed.rsplit_once(';') {
+        (left, right, true)
+    } else if let Some((left, right)) = trimmed.rsplit_once('.') {
+        (left, right, true)
+    } else if let Some((left, right)) = trimmed.rsplit_once(':') {
+        (left, right, false)
+    } else {
+        return None;
+    };
+
+    let mut hms = hms_part.split(':');
+    let hh: i64 = hms.next()?.parse().ok()?;
+    let mm: i64 = hms.next()?.parse().ok()?;
+    let ss: i64 = hms.next()?.parse().ok()?;
+    if hms.next().is_some() {
+        return None;
+    }
+    let ff: i64 = ff_part.parse().ok()?;
+
+    let nominal_fps = (f64::from(fps_num) / f64::from(fps_den)).round() as i64;
+    if nominal_fps <= 0 || hh < 0 || !(0..60).contains(&mm) || !(0..60).contains(&ss) {
+        return None;
+    }
+    if ff < 0 || ff >= nominal_fps {
+        return None;
+    }
+
+    let total_seconds = hh.checked_mul(3600)?.checked_add(mm * 60)?.checked_add(ss)?;
+    let raw_frames = total_seconds.checked_mul(nominal_fps)?.checked_add(ff)?;
+
+    let total_frames = if is_df {
+        let drop_frames = match nominal_fps {
+            30 => 2,
+            60 => 4,
+            _ => 0,
+        };
+        let total_minutes = hh.checked_mul(60)?.checked_add(mm)?;
+        let dropped = drop_frames * (total_minutes - total_minutes / 10);
+        raw_frames.saturating_sub(dropped)
+    } else {
+        raw_frames
+    };
+
+    let rational = RationalTime::from_frames(total_frames, fps_num, fps_den).ok()?;
+    Some((rational, is_df))
+}
+
 /// Parses an FCPXML rational time string into a reduced [`RationalTime`].
 ///
 /// Supported formats:
@@ -450,5 +511,24 @@ mod tests {
         assert!(parse_fcpxml_time("1/0s").is_err());
         assert!(parse_fcpxml_time("1/2/3s").is_err());
         assert!(parse_fcpxml_time("abc/2s").is_err());
+    }
+
+    #[test]
+    fn parse_smpte_timecode_ndf_and_df() {
+        let (zero, is_df) = parse_smpte_timecode("00:00:00:00", 25, 1).expect("zero");
+        assert_eq!(zero, RationalTime::zero());
+        assert!(!is_df);
+
+        let (one_hr, is_df) = parse_smpte_timecode("01:00:00:00", 25, 1).expect("1h 25fps");
+        assert_eq!(one_hr.to_fcpxml_string(), "3600/1s");
+        assert!(!is_df);
+
+        // 00:01:00;02 @ 29.97 DF = (60 * 30 + 2 - 2) = 1800 frames -> 1800 * 1001 / 30000 = 3003/50s
+        let (df_tc, is_df) = parse_smpte_timecode("00:01:00;02", 30_000, 1001).expect("29.97 DF");
+        assert_eq!(df_tc.to_fcpxml_string(), "3003/50s");
+        assert!(is_df);
+
+        assert!(parse_smpte_timecode("invalid", 25, 1).is_none());
+        assert!(parse_smpte_timecode("00:00:00:25", 25, 1).is_none());
     }
 }

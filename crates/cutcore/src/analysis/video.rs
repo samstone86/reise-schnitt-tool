@@ -952,6 +952,7 @@ mod tests {
             creation_time: None,
             camera_model: None,
             gps: None,
+            timecode: None,
         };
 
         let result = analyze_video_file(

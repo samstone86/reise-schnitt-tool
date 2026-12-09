@@ -253,6 +253,9 @@ pub struct MediaMetadata {
     pub camera_model: Option<String>,
     /// GPS coordinates recorded by the camera, if present.
     pub gps: Option<GpsCoords>,
+    /// Embedded SMPTE start timecode (e.g. `"11:42:07:00"` or `"11:42:07;00"`), if present.
+    #[serde(default)]
+    pub timecode: Option<String>,
 }
 
 impl MediaMetadata {

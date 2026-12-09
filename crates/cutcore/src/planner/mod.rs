@@ -344,6 +344,7 @@ mod tests {
                 creation_time,
                 camera_model: None,
                 gps: None,
+                timecode: None,
             }),
             thumbnails: Vec::new(),
             analysis: Some(ClipAnalysis {

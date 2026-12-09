@@ -275,6 +275,7 @@ mod tests {
                 creation_time: None,
                 camera_model: None,
                 gps: None,
+                timecode: None,
             }),
             thumbnails: Vec::new(),
             analysis: None,
