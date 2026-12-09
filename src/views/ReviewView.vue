@@ -125,6 +125,8 @@ const displayedClips = computed(() => {
   });
 });
 
+const isReviewStepReady = computed(() => store.activeClipCount > 0 && !store.isBusy);
+
 async function handleClipDecision(clipId: string, decision: ClipDecision): Promise<void> {
   updatingClipId.value = clipId;
   try {
@@ -212,7 +214,17 @@ async function handleClipDecision(clipId: string, decision: ClipDecision): Promi
       class="flex flex-wrap items-center justify-between gap-2 text-sm text-base-content/70"
     >
       <span>{{ displayedClips.length }} von {{ clips.length }} Clips angezeigt</span>
-      <button type="button" class="btn btn-primary btn-sm" @click="store.setActiveTab('rules')">
+      <div v-if="isReviewStepReady" class="aura aura-dual aura-sm text-primary bg-accent">
+        <button type="button" class="btn btn-primary btn-sm" @click="store.setActiveTab('rules')">
+          Weiter zu 3. Schnittregeln
+        </button>
+      </div>
+      <button
+        v-else
+        type="button"
+        class="btn btn-primary btn-sm"
+        @click="store.setActiveTab('rules')"
+      >
         Weiter zu 3. Schnittregeln
       </button>
     </div>

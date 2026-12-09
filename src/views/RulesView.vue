@@ -153,6 +153,16 @@ const hasUnsavedChanges = computed(() => {
   );
 });
 
+const isRulesStepReady = computed(
+  () =>
+    store.hasProject &&
+    store.hasCutPlan &&
+    !hasUnsavedChanges.value &&
+    !hasLengthValidationError.value &&
+    !hasResolutionValidationError.value &&
+    !store.isBusy,
+);
+
 async function saveSettings(): Promise<boolean> {
   const rulesPayload: CutRules = {
     trimMode: rulesForm.trimMode,
@@ -548,8 +558,18 @@ async function handleGenerateCutPlan(): Promise<void> {
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
+            <div v-if="isRulesStepReady" class="aura aura-dual aura-sm text-primary bg-accent">
+              <button
+                type="button"
+                class="btn btn-primary"
+                :disabled="store.isBusy"
+                @click="store.setActiveTab('export')"
+              >
+                Weiter zu 4. Export
+              </button>
+            </div>
             <button
-              v-if="store.hasProject && store.hasCutPlan"
+              v-else-if="store.hasProject && store.hasCutPlan"
               type="button"
               class="btn btn-outline"
               :disabled="store.isBusy"

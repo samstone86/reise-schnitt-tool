@@ -12,12 +12,45 @@ const store = useProjectStore();
 const licenseModalRef = ref<HTMLDialogElement | null>(null);
 const sidecarWarningDismissed = ref<boolean>(false);
 
-const tabs: Array<{ id: AppTab; label: string }> = [
-  { id: 'import', label: '1. Projekt & Import' },
-  { id: 'review', label: '2. Sichten' },
-  { id: 'rules', label: '3. Schnittregeln' },
-  { id: 'export', label: '4. Export' },
+const steps: Array<{ id: AppTab; number: string; label: string }> = [
+  { id: 'import', number: '1', label: 'Projekt & Import' },
+  { id: 'review', number: '2', label: 'Sichten' },
+  { id: 'rules', number: '3', label: 'Schnittregeln' },
+  { id: 'export', number: '4', label: 'Export' },
 ];
+
+const stepCompleted = computed<Record<AppTab, boolean>>(() => {
+  const importReady =
+    store.hasProject &&
+    store.totalClipCount > 0 &&
+    store.probedClipCount > 0 &&
+    store.pendingAnalysisCount === 0;
+  const reviewReady = importReady && store.activeClipCount > 0;
+  const rulesReady = store.hasProject && store.hasCutPlan;
+  return {
+    import: importReady,
+    review: reviewReady,
+    rules: rulesReady,
+    export: false,
+  };
+});
+
+function stepItemClass(stepId: AppTab): string {
+  if (store.activeTab === stepId) {
+    return 'step-accent';
+  }
+  if (stepCompleted.value[stepId]) {
+    return 'step-primary';
+  }
+  return '';
+}
+
+function stepDataContent(step: { id: AppTab; number: string }): string {
+  if (stepCompleted.value[step.id] && store.activeTab !== step.id) {
+    return '✓';
+  }
+  return step.number;
+}
 
 const JOB_TYPE_LABELS: Record<string, string> = {
   probing: 'Metadaten & Vorschaubilder werden geladen…',
@@ -81,34 +114,46 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <!-- 4-Schritt-Tab-Leiste -->
-    <nav class="border-b border-base-300 bg-base-200/60 px-4 py-2" aria-label="Arbeitsschritte">
+    <!-- 4-Schritt-Prozessleiste (daisyUI steps) -->
+    <nav class="border-b border-base-300 bg-base-200/60 px-4 py-3" aria-label="Arbeitsschritte">
       <div class="mx-auto max-w-6xl">
-        <div role="tablist" class="tabs tabs-box bg-base-200">
-          <button
-            v-for="tab in tabs"
-            :key="tab.id"
-            type="button"
-            role="tab"
-            class="tab gap-1.5"
-            :class="{ 'tab-active': store.activeTab === tab.id }"
-            @click="store.setActiveTab(tab.id)"
+        <ul class="steps steps-horizontal w-full">
+          <li
+            v-for="step in steps"
+            :key="step.id"
+            class="step"
+            :class="stepItemClass(step.id)"
+            :data-content="stepDataContent(step)"
           >
-            <span>{{ tab.label }}</span>
-            <span
-              v-if="tab.id === 'review' && store.totalClipCount > 0"
-              class="badge badge-xs badge-soft"
+            <button
+              type="button"
+              class="btn btn-ghost btn-sm gap-1.5"
+              :class="
+                store.activeTab === step.id
+                  ? 'font-semibold text-accent'
+                  : stepCompleted[step.id]
+                    ? 'text-primary'
+                    : 'text-base-content/75'
+              "
+              :aria-current="store.activeTab === step.id ? 'step' : undefined"
+              @click="store.setActiveTab(step.id)"
             >
-              {{ store.totalClipCount }}
-            </span>
-            <span
-              v-else-if="tab.id === 'export' && store.hasCutPlan"
-              class="badge badge-xs badge-soft badge-primary"
-            >
-              {{ store.project?.lastCutPlan?.entries.length ?? 0 }}
-            </span>
-          </button>
-        </div>
+              <span>{{ step.label }}</span>
+              <span
+                v-if="step.id === 'review' && store.totalClipCount > 0"
+                class="badge badge-xs badge-soft"
+              >
+                {{ store.totalClipCount }}
+              </span>
+              <span
+                v-else-if="step.id === 'export' && store.hasCutPlan"
+                class="badge badge-xs badge-soft badge-primary"
+              >
+                {{ store.project?.lastCutPlan?.entries.length ?? 0 }}
+              </span>
+            </button>
+          </li>
+        </ul>
       </div>
     </nav>
 

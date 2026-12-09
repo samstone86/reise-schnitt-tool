@@ -40,3 +40,6 @@ Die technische Quelle aller Design-Tokens liegt in [`src/assets/main.css`](src/a
    - Mehrwörtige Hilfetexte unter Eingabefeldern/Selects **immer** als `<p class="text-xs leading-relaxed text-base-content/70">` schreiben und `<fieldset class="fieldset min-w-0">` nutzen, damit lange Texte sauber umbrechen und Eingabefelder nicht über ihre Karte hinauswachsen.
 5. **Formen & Abstände:**
    - Einheitliche Radien über Theme-Tokens (`--radius-box: 0.75rem`, `--radius-field: 0.5rem`, `--radius-selector: 1rem`) und `card card-border bg-base-200` für alle Inhaltsblöcke.
+6. **Workflow-Steps & Aura:**
+   - Die Hauptnavigation nutzt daisyUI `steps` (`steps-horizontal`): erledigte Schritte in `step-primary` (`data-content="✓"`), aktiver Schritt in `step-accent`, offene Schritte neutral — alle Schritte bleiben direkt anklickbar.
+   - Sobald ein Schritt bereit für den Übergang ist, wird genau **ein** „Weiter“-Button pro Ansicht mit `<div class="aura aura-dual aura-sm text-primary bg-accent">` umschlossen (nie mehrere Auren gleichzeitig auf derselben Seite).

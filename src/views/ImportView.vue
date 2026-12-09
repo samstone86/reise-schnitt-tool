@@ -19,6 +19,14 @@ const importSources = computed(() => store.project?.importSources ?? []);
 const activeClipsCount = computed(
   () => store.project?.clips.filter((clip) => clip.decision !== 'rejected').length ?? 0,
 );
+const isImportStepReady = computed(
+  () =>
+    store.hasProject &&
+    store.totalClipCount > 0 &&
+    store.probedClipCount > 0 &&
+    store.pendingAnalysisCount === 0 &&
+    !store.isBusy,
+);
 
 function getFileName(filePath: string): string {
   const parts = filePath.split(/[/\\]/);
@@ -350,7 +358,17 @@ async function handleAnalyzeClips(): Promise<void> {
         </details>
 
         <div v-if="store.project.clips.length > 0" class="card-actions justify-end pt-1">
+          <div v-if="isImportStepReady" class="aura aura-dual aura-sm text-primary bg-accent">
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              @click="store.setActiveTab('review')"
+            >
+              Weiter zu 2. Sichten
+            </button>
+          </div>
           <button
+            v-else
             type="button"
             class="btn btn-primary btn-sm"
             @click="store.setActiveTab('review')"
