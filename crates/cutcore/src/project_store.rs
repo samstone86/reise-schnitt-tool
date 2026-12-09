@@ -194,10 +194,52 @@ fn resolve_project_file_path(path_or_dir: &Path) -> Result<(PathBuf, PathBuf)> {
     )))
 }
 
+/// Migrates a raw JSON project document from schema V1 to V2, or deserializes V2 directly.
+///
+/// - `schemaVersion == 1`: upgrades `schemaVersion` to `2` and populates all V2 fields with
+///   their defaults while preserving all V1 clips, analysis, decisions, timecodes, and cut plan.
+/// - `schemaVersion == 2`: deserializes directly into [`ProjectFile`].
+/// - Any other numeric `schemaVersion`: returns [`CutError::UnsupportedSchemaVersion`].
+pub fn migrate_project_v1_to_v2(mut raw: serde_json::Value) -> Result<ProjectFile> {
+    let version = raw.get("schemaVersion").and_then(serde_json::Value::as_u64);
+
+    match version {
+        Some(1) => {
+            if let Some(obj) = raw.as_object_mut() {
+                obj.insert(
+                    "schemaVersion".to_string(),
+                    serde_json::Value::from(CURRENT_SCHEMA_VERSION),
+                );
+            }
+            let project: ProjectFile = serde_json::from_value(raw)
+                .map_err(|err| CutError::serialization("migrating project v1 to v2", err))?;
+            tracing::info!(
+                project_name = %project.name,
+                clip_count = project.clips.len(),
+                "Migrated project schema from v1 to v2"
+            );
+            Ok(project)
+        }
+        Some(v) if v == u64::from(CURRENT_SCHEMA_VERSION) => {
+            serde_json::from_value(raw)
+                .map_err(|err| CutError::serialization("deserializing project v2", err))
+        }
+        Some(other) => Err(CutError::UnsupportedSchemaVersion {
+            found: u32::try_from(other).unwrap_or(u32::MAX),
+            supported: CURRENT_SCHEMA_VERSION,
+        }),
+        None => {
+            serde_json::from_value(raw)
+                .map_err(|err| CutError::serialization("reading project schemaVersion", err))
+        }
+    }
+}
+
 /// Loads and validates a project JSON file from either a direct `.json` path or a `project_dir`.
 ///
-/// Updates [`ProjectFile::project_dir`] and [`ProjectFile::project_file_name`] to match the
-/// opened location so moved or legacy `project.json` files save cleanly back in place.
+/// Transparently migrates V1 (`schemaVersion: 1`) project files to V2 in memory and updates
+/// [`ProjectFile::project_dir`] and [`ProjectFile::project_file_name`] to match the opened
+/// location so moved or legacy `project.json` files save cleanly back in place.
 pub fn load_project(path_or_dir: impl AsRef<Path>) -> Result<ProjectFile> {
     let (dir, project_path) = resolve_project_file_path(path_or_dir.as_ref())?;
 
@@ -209,16 +251,11 @@ pub fn load_project(path_or_dir: impl AsRef<Path>) -> Result<ProjectFile> {
         Err(err) => return Err(CutError::io(&project_path, err)),
     };
 
-    let mut project: ProjectFile = serde_json::from_slice(&bytes).map_err(|err| {
+    let raw: serde_json::Value = serde_json::from_slice(&bytes).map_err(|err| {
         CutError::serialization(format!("reading {}", project_path.display()), err)
     })?;
 
-    if project.schema_version != CURRENT_SCHEMA_VERSION {
-        return Err(CutError::UnsupportedSchemaVersion {
-            found: project.schema_version,
-            supported: CURRENT_SCHEMA_VERSION,
-        });
-    }
+    let mut project = migrate_project_v1_to_v2(raw)?;
 
     project.project_dir = dir.clone();
     project.project_file_name = project_path
@@ -470,9 +507,10 @@ pub(crate) fn atomic_write(target: &Path, bytes: &[u8]) -> Result<()> {
 mod tests {
     use super::*;
     use crate::models::{
-        Clip, ClipDecision, CutEntry, CutPlan, CutRules, GpsCoords, ImportSource, MediaMetadata,
+        CameraOffset, Clip, ClipDecision, CutEntry, CutPlan, CutRules, DuckingFallbackMode,
+        ExportOptions, GpsCoords, ImportSource, JlCutRules, MediaMetadata, MusicRules, MusicTrack,
         Orientation, RationalTime, RejectionReason, SortOrder, TimeRange, TimeWindowMetrics,
-        TimelineSettings, TrimMode,
+        TimelineSettings, TrimMode, VarietyPreset, VarietyRules,
     };
     use chrono::Utc;
 
@@ -616,6 +654,23 @@ mod tests {
             }),
             probe_error: None,
         }];
+        project.camera_offsets = vec![CameraOffset {
+            camera_key: "Sony A7 IV".to_string(),
+            offset_secs: 3600,
+        }];
+        project.music_tracks = vec![MusicTrack {
+            id: "music-001".to_string(),
+            source_path: PathBuf::from("/music/theme.wav"),
+            duration_secs: 120.5,
+            gain_db: -6.0,
+            beats_secs: vec![0.5, 1.0, 1.5],
+        }];
+        project.export_options = ExportOptions {
+            include_jl_cuts: true,
+            include_music: true,
+            include_ducking: true,
+            ducking_fallback_mode: DuckingFallbackMode::Segmented,
+        };
         project.last_cut_plan = Some(CutPlan {
             created_at: now,
             seed: 42,
@@ -630,6 +685,12 @@ mod tests {
                 gain_db: Some(2.5),
                 speech_protected: true,
                 end_click_trimmed: true,
+                locked: true,
+                j_cut_frames: Some(-10),
+                l_cut_frames: Some(8),
+                audio_fade_in_frames: 3,
+                audio_fade_out_frames: 3,
+                skip_or_move_reason: Some("Variety spacing".to_string()),
             }],
             excluded_clip_ids: vec!["clip-002".to_string()],
         });
@@ -645,9 +706,211 @@ mod tests {
         assert!(json.contains("\"targetRmsDb\""));
         assert!(json.contains("\"fcpxmlVersion\""));
         assert!(json.contains("\"lastCutPlan\""));
+        assert!(json.contains("\"cameraOffsets\""));
+        assert!(json.contains("\"musicTracks\""));
+        assert!(json.contains("\"exportOptions\""));
+        assert!(json.contains("\"duckingFallbackMode\": \"segmented\""));
+        assert!(json.contains("\"jCutFrames\": -10"));
+        assert!(json.contains("\"lCutFrames\": 8"));
+        assert!(json.contains("\"skipOrMoveReason\""));
 
         let decoded: ProjectFile = serde_json::from_str(&json).expect("deserialize project");
         assert_eq!(decoded, project);
+    }
+
+    #[test]
+    fn migrates_v1_project_file_to_v2_preserving_all_data() {
+        let tmp = TempDirGuard::new("v1_migration");
+        let project_file = tmp.path().join("project-Island-V1.json");
+        let v1_json = serde_json::json!({
+            "schemaVersion": 1,
+            "name": "Island V1",
+            "projectDir": "/legacy/projects/island",
+            "projectFileName": "project-Island-V1.json",
+            "importSources": [
+                { "type": "folder", "path": "/footage/island" }
+            ],
+            "clips": [
+                {
+                    "id": "clip-v1-001",
+                    "sourcePath": "/footage/island/C0001.MP4",
+                    "fileSize": 98765432,
+                    "modifiedUnixSecs": 1700000123,
+                    "metadata": {
+                        "durationSecs": 14.5,
+                        "fpsNum": 25,
+                        "fpsDen": 1,
+                        "width": 3840,
+                        "height": 2160,
+                        "rotation": 0,
+                        "orientation": "landscape",
+                        "codec": "hevc",
+                        "bitDepth": 10,
+                        "isHdr": false,
+                        "hasAudio": true,
+                        "audioSampleRate": 48000,
+                        "audioChannels": 2,
+                        "creationTime": "2025-07-12T10:15:30Z",
+                        "cameraModel": "Sony A7 IV",
+                        "gps": {
+                            "latitude": 64.1466,
+                            "longitude": -21.9426,
+                            "altitude": 14.0
+                        },
+                        "timecode": "10:15:30:00",
+                        "timecodeFpsNum": 25,
+                        "timecodeFpsDen": 1,
+                        "probeVersion": 3
+                    },
+                    "thumbnails": [".cutcache/thumbnails/clip-v1-001/0.jpg"],
+                    "analysis": {
+                        "cacheKey": {
+                            "sourcePath": "/footage/island/C0001.MP4",
+                            "fileSize": 98765432,
+                            "modifiedUnixSecs": 1700000123
+                        },
+                        "windowSecs": 0.5,
+                        "windows": [
+                            {
+                                "startSecs": 0.0,
+                                "endSecs": 0.5,
+                                "sharpness": 0.88,
+                                "meanLuma": 0.52,
+                                "clippedBlackRatio": 0.01,
+                                "clippedWhiteRatio": 0.02,
+                                "shakeScore": 0.11,
+                                "motionAmount": 0.27,
+                                "isBlack": false,
+                                "isFreeze": false,
+                                "sceneChange": false,
+                                "audioRmsDb": -21.0,
+                                "speechActivity": true,
+                                "endClickDetected": false,
+                                "qualityScore": 0.86
+                            }
+                        ],
+                        "overallScore": 0.86,
+                        "meanAudioRmsDb": -21.0
+                    },
+                    "decision": "favorite",
+                    "userOverridden": true,
+                    "rejectionReasons": [],
+                    "timelineIndex": 0,
+                    "sourceBounds": {
+                        "startSecs": 1.0,
+                        "endSecs": 12.0
+                    },
+                    "probeError": null
+                }
+            ],
+            "rules": {
+                "trimMode": "bestWindow",
+                "minClipDurationSecs": 2.5,
+                "maxClipDurationSecs": 12.0,
+                "minQualityScore": 0.4,
+                "sortOrder": "chronological",
+                "audioTrim": {
+                    "enabled": true,
+                    "speechPreRollSecs": 1.2,
+                    "speechSearchWindowSecs": 5.5,
+                    "removeEndClicks": true,
+                    "protectSpeech": true
+                },
+                "audioNormalization": {
+                    "enabled": true,
+                    "targetRmsDb": -16.0,
+                    "maxGainDb": 12.0
+                },
+                "seed": 99
+            },
+            "timeline": {
+                "fpsNum": 25,
+                "fpsDen": 1,
+                "width": 3840,
+                "height": 2160,
+                "fcpxmlVersion": "1.9"
+            },
+            "lastCutPlan": {
+                "createdAt": "2025-07-12T12:00:00Z",
+                "seed": 99,
+                "timeline": {
+                    "fpsNum": 25,
+                    "fpsDen": 1,
+                    "width": 3840,
+                    "height": 2160,
+                    "fcpxmlVersion": "1.9"
+                },
+                "totalDuration": { "num": 200, "den": 25 },
+                "entries": [
+                    {
+                        "clipId": "clip-v1-001",
+                        "sourcePath": "/footage/island/C0001.MP4",
+                        "inPoint": { "num": 25, "den": 25 },
+                        "duration": { "num": 200, "den": 25 },
+                        "timelineOffset": { "num": 0, "den": 1 },
+                        "gainDb": 3.0,
+                        "speechProtected": true,
+                        "endClickTrimmed": false
+                    }
+                ],
+                "excludedClipIds": ["clip-v1-002"]
+            }
+        });
+
+        let bytes = serde_json::to_vec_pretty(&v1_json).expect("serialize v1 fixture");
+        atomic_write(&project_file, &bytes).expect("write v1 fixture");
+
+        let migrated = load_project(&project_file).expect("load and migrate v1 project");
+        assert_eq!(migrated.schema_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(migrated.schema_version, 2);
+        assert_eq!(migrated.name, "Island V1");
+        assert_eq!(
+            migrated.project_file_name.as_deref(),
+            Some("project-Island-V1.json")
+        );
+        assert_eq!(migrated.import_sources.len(), 1);
+        assert_eq!(migrated.clips.len(), 1);
+
+        let clip = &migrated.clips[0];
+        assert_eq!(clip.id, "clip-v1-001");
+        assert_eq!(clip.decision, ClipDecision::Favorite);
+        assert!(clip.user_overridden);
+        let meta = clip.metadata.as_ref().expect("metadata preserved");
+        assert_eq!(meta.timecode.as_deref(), Some("10:15:30:00"));
+        assert_eq!(meta.camera_model.as_deref(), Some("Sony A7 IV"));
+        let analysis = clip.analysis.as_ref().expect("analysis preserved");
+        assert!((analysis.overall_score - 0.86).abs() < f32::EPSILON);
+        assert_eq!(analysis.windows.len(), 1);
+        assert!(analysis.windows[0].speech_activity);
+
+        // V1 rules preserved, V2 rule sub-structs populated with defaults.
+        assert_eq!(migrated.rules.trim_mode, TrimMode::BestWindow);
+        assert!((migrated.rules.min_clip_duration_secs - 2.5).abs() < f64::EPSILON);
+        assert_eq!(migrated.rules.seed, 99);
+        assert_eq!(migrated.rules.variety, VarietyRules::default());
+        assert_eq!(migrated.rules.variety.preset, VarietyPreset::Balanced);
+        assert_eq!(migrated.rules.jl_cuts, JlCutRules::default());
+        assert_eq!(migrated.rules.music, MusicRules::default());
+
+        // V2 project-level defaults populated.
+        assert!(migrated.camera_offsets.is_empty());
+        assert!(migrated.music_tracks.is_empty());
+        assert_eq!(migrated.export_options, ExportOptions::default());
+
+        // V1 lastCutPlan preserved, V2 CutEntry fields populated with defaults.
+        let plan = migrated.last_cut_plan.as_ref().expect("plan preserved");
+        assert_eq!(plan.entries.len(), 1);
+        assert_eq!(plan.excluded_clip_ids, vec!["clip-v1-002".to_string()]);
+        let entry = &plan.entries[0];
+        assert_eq!(entry.clip_id, "clip-v1-001");
+        assert_eq!(entry.gain_db, Some(3.0));
+        assert!(entry.speech_protected);
+        assert!(!entry.locked);
+        assert_eq!(entry.j_cut_frames, None);
+        assert_eq!(entry.l_cut_frames, None);
+        assert_eq!(entry.audio_fade_in_frames, 0);
+        assert_eq!(entry.audio_fade_out_frames, 0);
+        assert_eq!(entry.skip_or_move_reason, None);
     }
 
     #[test]

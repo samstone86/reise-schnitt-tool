@@ -147,6 +147,12 @@ pub fn generate_cut_plan_from_parts(
             gain_db,
             speech_protected: selection.speech_protected,
             end_click_trimmed: selection.end_click_trimmed,
+            locked: false,
+            j_cut_frames: None,
+            l_cut_frames: None,
+            audio_fade_in_frames: 0,
+            audio_fade_out_frames: 0,
+            skip_or_move_reason: None,
         });
     }
 

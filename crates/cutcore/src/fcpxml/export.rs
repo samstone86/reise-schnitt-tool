@@ -114,6 +114,12 @@ pub fn build_passthrough_cut_plan(
             gain_db: None,
             speech_protected: false,
             end_click_trimmed: false,
+            locked: false,
+            j_cut_frames: None,
+            l_cut_frames: None,
+            audio_fade_in_frames: 0,
+            audio_fade_out_frames: 0,
+            skip_or_move_reason: None,
         });
     }
 

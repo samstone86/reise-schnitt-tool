@@ -3,7 +3,7 @@
  * and `src-tauri` IPC event/info payloads.
  */
 
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 export type AppTab = 'import' | 'review' | 'rules' | 'export';
 
@@ -116,6 +116,60 @@ export interface AudioNormalizationRules {
   maxGainDb: number;
 }
 
+export interface CameraOffset {
+  cameraKey: string;
+  offsetSecs: number;
+}
+
+export type VarietyPreset = 'calm' | 'balanced' | 'dynamic';
+
+export interface VarietyRules {
+  preset: VarietyPreset;
+  similarityWeight: number;
+  motionAlternationWeight: number;
+  maxConsecutiveSameCameraLocation: number;
+  preferWideOnLocationChange: boolean;
+  burstWindowSecs: number;
+}
+
+export interface JlCutRules {
+  enabled: boolean;
+  defaultJFrames: number;
+  defaultLFrames: number;
+  fadeFrames: number;
+}
+
+export interface MusicTrack {
+  id: string;
+  sourcePath: string;
+  durationSecs: number;
+  gainDb: number;
+  beatsSecs?: number[];
+}
+
+export interface MusicRules {
+  enabled: boolean;
+  fadeInSecs: number;
+  fadeOutSecs: number;
+  crossfadeSecs: number;
+  duckingEnabled: boolean;
+  duckDb: number;
+  duckLeadInSecs: number;
+  duckHoldOutSecs: number;
+  duckRampSecs: number;
+  gapBridgeSecs: number;
+  nonSpeechClipGainDb: number;
+}
+
+export type DuckingFallbackMode = 'keyframes' | 'segmented' | 'markersOnly';
+
+export interface ExportOptions {
+  includeJlCuts: boolean;
+  includeMusic: boolean;
+  includeDucking: boolean;
+  duckingFallbackMode: DuckingFallbackMode;
+}
+
 export interface CutRules {
   trimMode: TrimMode;
   minClipDurationSecs: number;
@@ -125,6 +179,9 @@ export interface CutRules {
   audioTrim: AudioTrimRules;
   audioNormalization: AudioNormalizationRules;
   seed: number;
+  variety?: VarietyRules;
+  jlCuts?: JlCutRules;
+  music?: MusicRules;
 }
 
 export interface TimelineSettings {
@@ -149,6 +206,12 @@ export interface CutEntry {
   gainDb: number | null;
   speechProtected: boolean;
   endClickTrimmed: boolean;
+  locked: boolean;
+  jCutFrames: number | null;
+  lCutFrames: number | null;
+  audioFadeInFrames: number;
+  audioFadeOutFrames: number;
+  skipOrMoveReason: string | null;
 }
 
 export interface CutPlan {
@@ -186,6 +249,9 @@ export interface ProjectFile {
   rules: CutRules;
   timeline: TimelineSettings;
   lastCutPlan: CutPlan | null;
+  cameraOffsets: CameraOffset[];
+  musicTracks: MusicTrack[];
+  exportOptions: ExportOptions;
 }
 
 export interface AppInfo {
@@ -222,6 +288,42 @@ export function createDefaultCutRules(): CutRules {
       maxGainDb: 15.0,
     },
     seed: 42,
+    variety: {
+      preset: 'balanced',
+      similarityWeight: 0.5,
+      motionAlternationWeight: 0.4,
+      maxConsecutiveSameCameraLocation: 2,
+      preferWideOnLocationChange: true,
+      burstWindowSecs: 10.0,
+    },
+    jlCuts: {
+      enabled: false,
+      defaultJFrames: 10,
+      defaultLFrames: 10,
+      fadeFrames: 3,
+    },
+    music: {
+      enabled: false,
+      fadeInSecs: 1.5,
+      fadeOutSecs: 2.0,
+      crossfadeSecs: 2.0,
+      duckingEnabled: true,
+      duckDb: -18.0,
+      duckLeadInSecs: 0.3,
+      duckHoldOutSecs: 0.5,
+      duckRampSecs: 0.3,
+      gapBridgeSecs: 1.5,
+      nonSpeechClipGainDb: -6.0,
+    },
+  };
+}
+
+export function createDefaultExportOptions(): ExportOptions {
+  return {
+    includeJlCuts: true,
+    includeMusic: true,
+    includeDucking: true,
+    duckingFallbackMode: 'keyframes',
   };
 }
 

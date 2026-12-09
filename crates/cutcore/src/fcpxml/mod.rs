@@ -2,6 +2,10 @@
 
 pub mod export;
 pub mod import;
+pub mod v2_prototype;
 
 pub use export::{build_passthrough_cut_plan, export_fcpxml, export_fcpxml_to_file};
 pub use import::{import_fcpxml, import_fcpxml_file, ImportedClipRef, ImportedTimeline};
+pub use v2_prototype::{
+    generate_resolve21_v2_prototype_fcpxml, generate_resolve21_v2_segmented_fallback_fcpxml,
+};

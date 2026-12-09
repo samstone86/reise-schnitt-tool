@@ -1,10 +1,8 @@
-//! Version 1 domain models for Leonardo PreCut.
+//! Version 2 domain models for Leonardo PreCut.
 //!
 //! All public structs and enums serialize using `camelCase` JSON keys to match
-//! the TypeScript frontend contract. Several fields (such as `motion_amount`,
-//! `audio_rms_db`, and `speech_activity`) are already captured in V1 so V2/V3
-//! features (music ducking, dynamic pacing, multi-camera timezone offsets) can
-//! be added without breaking the project schema.
+//! the TypeScript frontend contract. V1 project files (`schemaVersion: 1`) are
+//! migrated transparently to V2 via `project_store::migrate_project_v1_to_v2`.
 
 use std::path::PathBuf;
 
@@ -12,7 +10,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Current JSON schema version written to `project.json`.
-pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 
 /// Top-level persisted project document stored in `<project_dir>/project.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -37,10 +35,19 @@ pub struct ProjectFile {
     pub timeline: TimelineSettings,
     /// Most recently generated deterministic cut plan, if any.
     pub last_cut_plan: Option<CutPlan>,
+    /// Per-camera clock offsets in seconds for multi-camera chronological alignment (V2).
+    #[serde(default)]
+    pub camera_offsets: Vec<CameraOffset>,
+    /// Background music tracks added to the project timeline (V2).
+    #[serde(default)]
+    pub music_tracks: Vec<MusicTrack>,
+    /// FCPXML export options for V2 features and ducking fallbacks (V2).
+    #[serde(default)]
+    pub export_options: ExportOptions,
 }
 
 impl ProjectFile {
-    /// Creates a new empty [`ProjectFile`] with V1 defaults.
+    /// Creates a new empty [`ProjectFile`] with V2 defaults.
     pub fn new(name: impl Into<String>, project_dir: impl Into<PathBuf>) -> Self {
         Self {
             schema_version: CURRENT_SCHEMA_VERSION,
@@ -52,6 +59,189 @@ impl ProjectFile {
             rules: CutRules::default(),
             timeline: TimelineSettings::default(),
             last_cut_plan: None,
+            camera_offsets: Vec::new(),
+            music_tracks: Vec::new(),
+            export_options: ExportOptions::default(),
+        }
+    }
+}
+
+/// Per-camera clock offset in seconds for multi-camera chronological alignment.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CameraOffset {
+    /// Camera identifier (typically make/model or fallback key).
+    pub camera_key: String,
+    /// Signed offset in seconds added to this camera's timestamps.
+    pub offset_secs: i64,
+}
+
+/// Preset controlling how aggressively the planner optimizes visual variety.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VarietyPreset {
+    /// Gentle reordering that stays close to the chronological sequence.
+    Calm,
+    /// Balanced variety between chronology, camera/location changes, and pacing.
+    #[default]
+    Balanced,
+    /// Stronger alternation of perspectives, motion levels, and burst thinning.
+    Dynamic,
+}
+
+/// Visual variety and pacing rules used by the V2 cut planner.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VarietyRules {
+    /// High-level preset (`Calm`, `Balanced`, `Dynamic`).
+    pub preset: VarietyPreset,
+    /// Penalty weight for visually similar consecutive clips (`0.0..=1.0`).
+    pub similarity_weight: f32,
+    /// Reward weight for alternating calm and high-motion shots (`0.0..=1.0`).
+    pub motion_alternation_weight: f32,
+    /// Maximum consecutive clips allowed from the same camera/location cluster.
+    pub max_consecutive_same_camera_location: u32,
+    /// Prefer an establishing/wide shot when transitioning to a new location.
+    pub prefer_wide_on_location_change: bool,
+    /// Time window in seconds for thinning near-duplicate burst recordings.
+    pub burst_window_secs: f64,
+}
+
+impl Default for VarietyRules {
+    fn default() -> Self {
+        Self {
+            preset: VarietyPreset::Balanced,
+            similarity_weight: 0.5,
+            motion_alternation_weight: 0.4,
+            max_consecutive_same_camera_location: 2,
+            prefer_wide_on_location_change: true,
+            burst_window_secs: 10.0,
+        }
+    }
+}
+
+/// Global J/L-cut and anti-click audio fade rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JlCutRules {
+    /// Master toggle for automatic J/L-cuts.
+    pub enabled: bool,
+    /// Default J-cut audio pre-lap in frames.
+    pub default_j_frames: u32,
+    /// Default L-cut audio trail-out in frames.
+    pub default_l_frames: u32,
+    /// Anti-click fade-in/fade-out length in frames at clip audio boundaries.
+    pub fade_frames: u32,
+}
+
+impl Default for JlCutRules {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            default_j_frames: 10,
+            default_l_frames: 10,
+            fade_frames: 3,
+        }
+    }
+}
+
+/// A background music audio track placed on the project's music lane.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicTrack {
+    /// Stable unique identifier within the project.
+    pub id: String,
+    /// Absolute path to the original music file.
+    pub source_path: PathBuf,
+    /// Total duration of the music track in seconds.
+    pub duration_secs: f64,
+    /// Base volume trim in dB for this music track.
+    pub gain_db: f32,
+    /// Optional detected beat timestamps in seconds (reserved for V3 beat sync).
+    #[serde(default)]
+    pub beats_secs: Vec<f64>,
+}
+
+/// Background music and automatic speech-aware ducking rules.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicRules {
+    /// Master toggle for background music track playback and export.
+    pub enabled: bool,
+    /// Music fade-in duration at timeline start in seconds.
+    pub fade_in_secs: f64,
+    /// Music fade-out duration at timeline end in seconds.
+    pub fade_out_secs: f64,
+    /// Crossfade duration between consecutive music tracks in seconds.
+    pub crossfade_secs: f64,
+    /// Enable automatic ducking of music under detected speech.
+    pub ducking_enabled: bool,
+    /// Target music gain in dB while ducked under speech.
+    pub duck_db: f32,
+    /// Lead-in time in seconds to start ducking before speech begins.
+    pub duck_lead_in_secs: f64,
+    /// Hold-out time in seconds to stay ducked after speech ends.
+    pub duck_hold_out_secs: f64,
+    /// Ramp duration in seconds for ducking down and recovering back up.
+    pub duck_ramp_secs: f64,
+    /// Maximum pause between speech regions in seconds to bridge without pumping.
+    pub gap_bridge_secs: f64,
+    /// Optional O-Ton gain offset in dB for non-speech clips when music is active.
+    pub non_speech_clip_gain_db: f32,
+}
+
+impl Default for MusicRules {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            fade_in_secs: 1.5,
+            fade_out_secs: 2.0,
+            crossfade_secs: 2.0,
+            ducking_enabled: true,
+            duck_db: -18.0,
+            duck_lead_in_secs: 0.3,
+            duck_hold_out_secs: 0.5,
+            duck_ramp_secs: 0.3,
+            gap_bridge_secs: 1.5,
+            non_speech_clip_gain_db: -6.0,
+        }
+    }
+}
+
+/// Export strategy for music ducking in DaVinci Resolve FCPXML.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DuckingFallbackMode {
+    /// Export volume automation via FCPXML `<keyframeAnimation>`.
+    #[default]
+    Keyframes,
+    /// Split music clips into ducked/unducked segments with static `<adjust-volume>`.
+    Segmented,
+    /// Export FCPXML `<marker>` annotations only (no automated music gain changes).
+    MarkersOnly,
+}
+
+/// User-selectable V2 FCPXML export options and Resolve compatibility fallbacks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportOptions {
+    /// Include detached J/L-cut audio lanes and fades in exported FCPXML.
+    pub include_jl_cuts: bool,
+    /// Include the background music lane in exported FCPXML.
+    pub include_music: bool,
+    /// Include speech-aware music ducking in exported FCPXML.
+    pub include_ducking: bool,
+    /// Ducking representation used for Resolve compatibility.
+    pub ducking_fallback_mode: DuckingFallbackMode,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            include_jl_cuts: true,
+            include_music: true,
+            include_ducking: true,
+            ducking_fallback_mode: DuckingFallbackMode::Keyframes,
         }
     }
 }
@@ -443,6 +633,15 @@ pub struct CutRules {
     pub audio_normalization: AudioNormalizationRules,
     /// Deterministic RNG seed for reproducible tie-breaking.
     pub seed: u64,
+    /// Visual variety and pacing rules (V2).
+    #[serde(default)]
+    pub variety: VarietyRules,
+    /// Global J/L-cut and audio fade rules (V2).
+    #[serde(default)]
+    pub jl_cuts: JlCutRules,
+    /// Background music and automatic ducking rules (V2).
+    #[serde(default)]
+    pub music: MusicRules,
 }
 
 impl Default for CutRules {
@@ -456,6 +655,9 @@ impl Default for CutRules {
             audio_trim: AudioTrimRules::default(),
             audio_normalization: AudioNormalizationRules::default(),
             seed: 42,
+            variety: VarietyRules::default(),
+            jl_cuts: JlCutRules::default(),
+            music: MusicRules::default(),
         }
     }
 }
@@ -521,6 +723,24 @@ pub struct CutEntry {
     pub speech_protected: bool,
     /// Whether a trailing stop-button click was trimmed off.
     pub end_click_trimmed: bool,
+    /// Whether this entry is locked against planner recalculation (V2).
+    #[serde(default)]
+    pub locked: bool,
+    /// Optional per-entry J-cut offset in frames (negative = audio enters early) (V2).
+    #[serde(default)]
+    pub j_cut_frames: Option<i32>,
+    /// Optional per-entry L-cut offset in frames (positive = audio trails past cut) (V2).
+    #[serde(default)]
+    pub l_cut_frames: Option<i32>,
+    /// Audio fade-in duration in frames (V2).
+    #[serde(default)]
+    pub audio_fade_in_frames: u32,
+    /// Audio fade-out duration in frames (V2).
+    #[serde(default)]
+    pub audio_fade_out_frames: u32,
+    /// Optional explanation when the planner skipped, moved, or adjusted this entry (V2).
+    #[serde(default)]
+    pub skip_or_move_reason: Option<String>,
 }
 
 /// Deterministic output of the cut planner, ready for preview and FCPXML export.
