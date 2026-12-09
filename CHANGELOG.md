@@ -10,6 +10,7 @@
 - Implement deterministic cut planner, CleanEdges/BestWindow trimming, speech pre-roll & end-click protection, O-Ton normalization, and IPC/UI integration
 - Polish Milestone 6 Vue + daisyUI UI across all 4 views with global status/cancel UX, sidecar warning, search, validation, and LGPL notice
 - Add Milestone 7 LGPL FFmpeg sidecar scripts, GitHub Actions CI/build workflow, README, and third-party license notices
+- Add automatic build version bumping (`scripts/bump-version.mjs`) in GitHub Actions before desktop bundling
 
 ### Fixed
 - Apply rustfmt formatting across Rust workspace to satisfy CI formatting checks

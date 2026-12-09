@@ -156,6 +156,9 @@ jobs:
         if: runner.os == 'macOS'
         run: bash scripts/build-ffmpeg-lgpl-macos.sh --target ${{ matrix.target }}
 
+      - name: Bump build version
+        run: node scripts/bump-version.mjs --ref "${{ github.ref }}" --run-number "${{ github.run_number }}"
+
       - name: Build Tauri desktop bundles
         run: npx --yes @tauri-apps/cli@2 build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
 
