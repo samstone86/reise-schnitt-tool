@@ -3,6 +3,7 @@ import { defineStore } from 'pinia';
 import type {
   AppInfo,
   AppTab,
+  AudioPeaks,
   CameraGroupSummary,
   CameraOffset,
   Clip,
@@ -10,6 +11,7 @@ import type {
   CutRules,
   JobProgressEvent,
   ProjectFile,
+  ProxyGenerationResult,
   TimelineSettings,
 } from '@/types/project';
 import {
@@ -20,11 +22,14 @@ import {
   FALLBACK_FFMPEG_LGPL_NOTICE,
   formatIpcError,
   generateCutPlanIpc,
+  generateProxiesIpc,
   getAppInfoIpc,
   getCameraSummariesIpc,
+  getClipPeaksIpc,
   getProjectStateIpc,
   importFcpxmlIpc,
   importFoldersIpc,
+  importMusicFilesIpc,
   isTauriRuntime,
   listenJobProgress,
   openProjectIpc,
@@ -75,6 +80,9 @@ export const useProjectStore = defineStore('project', () => {
   const appInfoLoaded = ref<boolean>(false);
   const isTauri = ref<boolean>(isTauriRuntime());
   const cameraSummaries = ref<CameraGroupSummary[]>([]);
+  const proxyPathsByClipId = ref<Record<string, string>>({});
+  const lastProxyResult = ref<ProxyGenerationResult | null>(null);
+  const audioPeaksById = ref<Record<string, AudioPeaks>>({});
 
   let unlistenProgress: (() => void) | null = null;
 
@@ -131,6 +139,12 @@ export const useProjectStore = defineStore('project', () => {
     activeTab.value = tab;
   }
 
+  function resetProjectCaches(): void {
+    proxyPathsByClipId.value = {};
+    lastProxyResult.value = null;
+    audioPeaksById.value = {};
+  }
+
   async function init(): Promise<void> {
     isTauri.value = isTauriRuntime();
     try {
@@ -142,6 +156,7 @@ export const useProjectStore = defineStore('project', () => {
         await refreshCameraSummaries();
       } else {
         cameraSummaries.value = [];
+        resetProjectCaches();
       }
       if (!unlistenProgress) {
         unlistenProgress = await listenJobProgress((event) => {
@@ -183,6 +198,7 @@ export const useProjectStore = defineStore('project', () => {
       const created = await createProjectIpc(name, projectDir);
       project.value = created;
       cameraSummaries.value = [];
+      resetProjectCaches();
       lastExportPath.value = null;
       statusMessage.value = `Projekt „${created.name}“ wurde erstellt.`;
       return true;
@@ -203,6 +219,7 @@ export const useProjectStore = defineStore('project', () => {
     try {
       const opened = await openProjectIpc(projectDir);
       project.value = opened;
+      resetProjectCaches();
       lastExportPath.value = null;
       await refreshCameraSummaries();
       statusMessage.value = `Projekt „${opened.name}“ wurde geöffnet.`;
@@ -328,6 +345,7 @@ export const useProjectStore = defineStore('project', () => {
     try {
       const updated = await importFcpxmlIpc(fcpxmlPath);
       project.value = updated;
+      resetProjectCaches();
       await refreshCameraSummaries();
       statusMessage.value = `FCPXML importiert: ${updated.clips.length} Clips im Projekt.`;
       return true;
@@ -414,6 +432,85 @@ export const useProjectStore = defineStore('project', () => {
       isCancelling.value = false;
       isBusy.value = false;
     }
+  }
+
+  async function generateProxies(): Promise<ProxyGenerationResult | null> {
+    clearError();
+    clearStatus();
+    progress.value = null;
+    isCancelling.value = false;
+    isBusy.value = true;
+    busyLabel.value = 'Vorschau-Proxys werden erstellt…';
+    try {
+      const result = await generateProxiesIpc();
+      const nextMap: Record<string, string> = { ...proxyPathsByClipId.value };
+      for (const entry of result.entries) {
+        nextMap[entry.clipId] = entry.proxyPath;
+      }
+      proxyPathsByClipId.value = nextMap;
+      lastProxyResult.value = result;
+      if (result.cancelled) {
+        statusMessage.value = `Proxy-Erstellung abgebrochen (${result.generated} erstellt, ${result.reused} wiederverwendet).`;
+      } else {
+        const failedPart =
+          result.failed.length > 0 ? `, ${result.failed.length} fehlgeschlagen` : '';
+        statusMessage.value = `Vorschau-Proxys bereit: ${result.generated} erstellt, ${result.reused} wiederverwendet${failedPart}.`;
+      }
+      return result;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return null;
+    } finally {
+      progress.value = null;
+      busyLabel.value = null;
+      isCancelling.value = false;
+      isBusy.value = false;
+    }
+  }
+
+  async function loadAudioPeaks(targetId: string): Promise<AudioPeaks | null> {
+    const cached = audioPeaksById.value[targetId];
+    if (cached) {
+      return cached;
+    }
+    clearError();
+    try {
+      const peaks = await getClipPeaksIpc(targetId);
+      audioPeaksById.value = {
+        ...audioPeaksById.value,
+        [targetId]: peaks,
+      };
+      return peaks;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return null;
+    }
+  }
+
+  async function importMusicFiles(paths: string[]): Promise<ProjectFile | null> {
+    if (paths.length === 0) {
+      return project.value;
+    }
+    clearError();
+    clearStatus();
+    isBusy.value = true;
+    busyLabel.value = 'Musikdateien werden importiert…';
+    try {
+      const updated = await importMusicFilesIpc(paths);
+      project.value = updated;
+      statusMessage.value = `Musik importiert: ${updated.musicTracks.length} Titel im Projekt.`;
+      return updated;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return null;
+    } finally {
+      busyLabel.value = null;
+      isBusy.value = false;
+    }
+  }
+
+  function getProxyPathForClip(clipId: string): string | null {
+    return proxyPathsByClipId.value[clipId] ?? null;
   }
 
   async function setClipDecision(clipId: string, decision: ClipDecision): Promise<boolean> {
@@ -506,6 +603,9 @@ export const useProjectStore = defineStore('project', () => {
     appInfoLoaded,
     isTauri,
     cameraSummaries,
+    proxyPathsByClipId,
+    lastProxyResult,
+    audioPeaksById,
     hasProject,
     totalClipCount,
     activeClipCount,
@@ -535,6 +635,10 @@ export const useProjectStore = defineStore('project', () => {
     importFolders,
     probeMissingClips,
     analyzeClips,
+    generateProxies,
+    loadAudioPeaks,
+    importMusicFiles,
+    getProxyPathForClip,
     setClipDecision,
     generateCutPlan,
     exportFcpxml,

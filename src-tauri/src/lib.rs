@@ -17,14 +17,17 @@ use cutcore::camera_sync::{normalize_camera_key, summarize_cameras, CameraGroupS
 use cutcore::fcpxml::{export_fcpxml_to_file, import_fcpxml_file, ImportedClipRef};
 use cutcore::import::{detect_dominant_timeline_settings, scan_folders_recursive};
 use cutcore::models::{
-    CameraOffset, Clip, ClipDecision, CutRules, ImportSource, ProjectFile, SortOrder,
-    TimelineSettings,
+    AnalysisCacheKey, CameraOffset, Clip, ClipDecision, CutRules, ImportSource, MusicTrack,
+    ProjectFile, SortOrder, TimelineSettings,
 };
+use cutcore::peaks::{get_or_compute_audio_peaks, AudioPeaks};
 use cutcore::pipeline::{
     analyze_clips as run_analyze_clips, probe_and_thumbnail_clips, AnalysisProgress, ProbeProgress,
 };
 use cutcore::planner::generate_cut_plan as build_cut_plan;
+use cutcore::probe::probe_audio_duration;
 use cutcore::project_store;
+use cutcore::proxies::{generate_proxies_for_cut_plan, ProxyGenerationResult, ProxyProgress};
 use cutcore::thumbnails::{are_thumbnails_valid, DEFAULT_THUMBNAIL_COUNT};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -367,6 +370,17 @@ fn allocate_clip_id(used_ids: &mut HashSet<String>, next_counter: &mut usize) ->
     }
 }
 
+/// Generates the next unused music track identifier (`music-0001`, `music-0002`, ...).
+fn allocate_music_id(used_ids: &mut HashSet<String>, next_counter: &mut usize) -> String {
+    loop {
+        let candidate = format!("music-{:04}", *next_counter);
+        *next_counter += 1;
+        if used_ids.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+}
+
 /// Converts a [`ProbeProgress`] update into a [`JobProgressEvent`] and emits it to the frontend.
 fn emit_probing_progress(app: &AppHandle, progress: ProbeProgress) {
     emit_job_progress(
@@ -387,6 +401,20 @@ fn emit_analysis_progress(app: &AppHandle, progress: AnalysisProgress) {
         app,
         &JobProgressEvent {
             job_type: "analysis".to_string(),
+            done: progress.done,
+            total: progress.total,
+            current_file: progress.current_file,
+            cancelled: progress.cancelled,
+        },
+    );
+}
+
+/// Converts a [`ProxyProgress`] update into a [`JobProgressEvent`] and emits it to the frontend.
+fn emit_proxy_progress(app: &AppHandle, progress: ProxyProgress) {
+    emit_job_progress(
+        app,
+        &JobProgressEvent {
+            job_type: "proxies".to_string(),
             done: progress.done,
             total: progress.total,
             current_file: progress.current_file,
@@ -734,6 +762,317 @@ async fn analyze_clips(app: AppHandle, state: State<'_, AppState>) -> Result<Pro
     Ok(project.clone())
 }
 
+/// Generates or reuses strictly-LGPL preview proxies for all unique clips in the active cut plan.
+#[tauri::command]
+async fn generate_proxies(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ProxyGenerationResult, String> {
+    let (project_name, project_dir, clips, cut_plan) = {
+        let guard = state.project.lock().await;
+        let Some(project) = guard.as_ref() else {
+            return Err(NO_PROJECT_ERROR.to_string());
+        };
+        let Some(cut_plan) = project.last_cut_plan.clone() else {
+            return Err(
+                "Bitte erstellen Sie zuerst einen Schnittplan, bevor Proxies erzeugt werden."
+                    .to_string(),
+            );
+        };
+        (
+            project.name.clone(),
+            project.project_dir.clone(),
+            project.clips.clone(),
+            cut_plan,
+        )
+    };
+
+    let (ffmpeg_bin, _ffprobe_bin) = sidecar::resolve_ffmpeg_binaries(&app)?;
+
+    state.reset_cancel();
+    let cancel_flag = Arc::clone(&state.cancel_flag);
+    let app_handle = app.clone();
+
+    let result = tokio::task::spawn_blocking(move || {
+        generate_proxies_for_cut_plan(
+            &project_dir,
+            &clips,
+            &cut_plan,
+            &ffmpeg_bin,
+            &cancel_flag,
+            move |progress| emit_proxy_progress(&app_handle, progress),
+        )
+    })
+    .await
+    .map_err(|err| {
+        error!(error = %err, "Background generate_proxies task failed");
+        format!("Proxy-Erstellung wurde unerwartet unterbrochen: {err}")
+    })?;
+
+    info!(
+        name = %project_name,
+        generated = result.generated,
+        reused = result.reused,
+        failed = result.failed.len(),
+        cancelled = result.cancelled,
+        "Completed proxy generation"
+    );
+
+    Ok(result)
+}
+
+/// Loads cached waveform peaks for a clip or music track, or computes and caches them via `ffmpeg`.
+#[tauri::command]
+async fn get_clip_peaks(
+    target_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AudioPeaks, String> {
+    let trimmed_id = target_id.trim().to_string();
+    if trimmed_id.is_empty() {
+        return Err("Es wurde keine gültige Clip- oder Musik-ID angegeben.".to_string());
+    }
+
+    let (project_dir, source_path, preset_cache_key) = {
+        let guard = state.project.lock().await;
+        let Some(project) = guard.as_ref() else {
+            return Err(NO_PROJECT_ERROR.to_string());
+        };
+
+        if let Some(clip) = project.clips.iter().find(|c| c.id == trimmed_id) {
+            (
+                project.project_dir.clone(),
+                clip.source_path.clone(),
+                Some(clip.cache_key()),
+            )
+        } else if let Some(track) = project.music_tracks.iter().find(|t| t.id == trimmed_id) {
+            (project.project_dir.clone(), track.source_path.clone(), None)
+        } else {
+            return Err(format!(
+                "Element mit der ID '{trimmed_id}' wurde im aktuellen Projekt nicht gefunden."
+            ));
+        }
+    };
+
+    let (ffmpeg_bin, _ffprobe_bin) = sidecar::resolve_ffmpeg_binaries(&app)?;
+
+    tokio::task::spawn_blocking(move || -> Result<AudioPeaks, String> {
+        let cache_key = match preset_cache_key {
+            Some(key) => key,
+            None => {
+                let meta = std::fs::metadata(&source_path).map_err(|err| {
+                    format!(
+                        "Audiodatei '{}' konnte nicht gelesen werden: {err}",
+                        source_path.display()
+                    )
+                })?;
+                let modified_unix_secs = meta
+                    .modified()
+                    .ok()
+                    .and_then(|ts| ts.duration_since(UNIX_EPOCH).ok())
+                    .map(|dur| dur.as_secs() as i64)
+                    .unwrap_or(0);
+                AnalysisCacheKey {
+                    source_path: source_path.clone(),
+                    file_size: meta.len(),
+                    modified_unix_secs,
+                }
+            }
+        };
+
+        let cancel = AtomicBool::new(false);
+        get_or_compute_audio_peaks(
+            &project_dir,
+            &trimmed_id,
+            &source_path,
+            &cache_key,
+            &ffmpeg_bin,
+            &cancel,
+        )
+        .map_err(|err| {
+            error!(
+                error = %err,
+                target_id = %trimmed_id,
+                path = %source_path.display(),
+                "Failed to compute audio peaks"
+            );
+            format!("Wellenform für '{trimmed_id}' konnte nicht berechnet werden: {err}")
+        })
+    })
+    .await
+    .map_err(|err| {
+        error!(error = %err, "Background get_clip_peaks task failed");
+        format!("Wellenform-Berechnung wurde unerwartet unterbrochen: {err}")
+    })?
+}
+
+/// Imports one or more music audio files into the active project, probing their duration
+/// and precomputing cached waveform peaks.
+#[tauri::command]
+async fn import_music_files(
+    paths: Vec<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ProjectFile, String> {
+    let cleaned_paths: Vec<PathBuf> = paths
+        .into_iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .collect();
+
+    let (project_dir, mut seen_paths, mut used_ids) = {
+        let guard = state.project.lock().await;
+        let Some(project) = guard.as_ref() else {
+            return Err(NO_PROJECT_ERROR.to_string());
+        };
+        if cleaned_paths.is_empty() {
+            return Ok(project.clone());
+        }
+        let existing_paths: HashSet<PathBuf> = project
+            .music_tracks
+            .iter()
+            .map(|t| t.source_path.clone())
+            .collect();
+        let ids: HashSet<String> = project.music_tracks.iter().map(|t| t.id.clone()).collect();
+        (project.project_dir.clone(), existing_paths, ids)
+    };
+
+    let (ffmpeg_bin, ffprobe_bin) = sidecar::resolve_ffmpeg_binaries(&app)?;
+
+    let new_tracks = tokio::task::spawn_blocking(move || -> Result<Vec<MusicTrack>, String> {
+        let mut next_counter = used_ids.len() + 1;
+        let cancel = AtomicBool::new(false);
+        let mut tracks: Vec<MusicTrack> = Vec::new();
+
+        for source_path in cleaned_paths {
+            if !seen_paths.insert(source_path.clone()) {
+                continue;
+            }
+
+            let meta = std::fs::metadata(&source_path).map_err(|err| {
+                error!(
+                    error = %err,
+                    path = %source_path.display(),
+                    "Failed to stat music file"
+                );
+                format!(
+                    "Musikdatei '{}' wurde nicht gefunden oder konnte nicht gelesen werden: {err}",
+                    source_path.display()
+                )
+            })?;
+
+            if !meta.is_file() {
+                return Err(format!(
+                    "Musikpfad '{}' ist keine reguläre Datei.",
+                    source_path.display()
+                ));
+            }
+
+            let modified_unix_secs = meta
+                .modified()
+                .ok()
+                .and_then(|ts| ts.duration_since(UNIX_EPOCH).ok())
+                .map(|dur| dur.as_secs() as i64)
+                .unwrap_or(0);
+
+            let duration_secs =
+                probe_audio_duration(&ffprobe_bin, &source_path).map_err(|err| {
+                    error!(
+                        error = %err,
+                        path = %source_path.display(),
+                        "Failed to probe music duration"
+                    );
+                    format!(
+                        "Dauer der Musikdatei '{}' konnte nicht ermittelt werden: {err}",
+                        source_path.display()
+                    )
+                })?;
+
+            let id = allocate_music_id(&mut used_ids, &mut next_counter);
+            let cache_key = AnalysisCacheKey {
+                source_path: source_path.clone(),
+                file_size: meta.len(),
+                modified_unix_secs,
+            };
+
+            get_or_compute_audio_peaks(
+                &project_dir,
+                &id,
+                &source_path,
+                &cache_key,
+                &ffmpeg_bin,
+                &cancel,
+            )
+            .map_err(|err| {
+                error!(
+                    error = %err,
+                    track_id = %id,
+                    path = %source_path.display(),
+                    "Failed to compute audio peaks for imported music"
+                );
+                format!(
+                    "Wellenform für Musikdatei '{}' konnte nicht berechnet werden: {err}",
+                    source_path.display()
+                )
+            })?;
+
+            tracks.push(MusicTrack {
+                id,
+                source_path,
+                duration_secs,
+                gain_db: 0.0,
+                beats_secs: Vec::new(),
+            });
+        }
+
+        Ok(tracks)
+    })
+    .await
+    .map_err(|err| {
+        error!(error = %err, "Background import_music_files task failed");
+        format!("Musikimport wurde unerwartet unterbrochen: {err}")
+    })??;
+
+    let mut guard = state.project.lock().await;
+    let Some(project) = guard.as_mut() else {
+        return Err(NO_PROJECT_ERROR.to_string());
+    };
+
+    let current_paths: HashSet<PathBuf> = project
+        .music_tracks
+        .iter()
+        .map(|t| t.source_path.clone())
+        .collect();
+    let mut added_count = 0usize;
+    for track in new_tracks {
+        if !current_paths.contains(&track.source_path) {
+            project.music_tracks.push(track);
+            added_count += 1;
+        }
+    }
+
+    if added_count > 0 {
+        project_store::save_project(project).map_err(|err| {
+            error!(
+                error = %err,
+                dir = %project.project_dir.display(),
+                "Failed to save project after music import"
+            );
+            format!("Projekt konnte nach dem Musikimport nicht gespeichert werden: {err}")
+        })?;
+    }
+
+    info!(
+        name = %project.name,
+        added_tracks = added_count,
+        total_tracks = project.music_tracks.len(),
+        "Completed music import"
+    );
+
+    Ok(project.clone())
+}
+
 /// Updates a clip's review decision, marks it as user-overridden, persists the project,
 /// and returns the updated project state.
 #[tauri::command]
@@ -1049,6 +1388,9 @@ pub fn run() {
             import_folders,
             probe_missing_clips,
             analyze_clips,
+            generate_proxies,
+            get_clip_peaks,
+            import_music_files,
             set_clip_decision,
             generate_cut_plan,
             import_fcpxml,

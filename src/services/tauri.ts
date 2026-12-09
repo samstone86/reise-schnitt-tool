@@ -3,12 +3,14 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import type {
   AppInfo,
+  AudioPeaks,
   CameraGroupSummary,
   CameraOffset,
   ClipDecision,
   CutRules,
   JobProgressEvent,
   ProjectFile,
+  ProxyGenerationResult,
   TimelineSettings,
 } from '@/types/project';
 
@@ -174,6 +176,21 @@ export async function probeMissingClipsIpc(): Promise<ProjectFile> {
 export async function analyzeClipsIpc(): Promise<ProjectFile> {
   assertTauriRuntime();
   return invoke<ProjectFile>('analyze_clips');
+}
+
+export async function generateProxiesIpc(): Promise<ProxyGenerationResult> {
+  assertTauriRuntime();
+  return invoke<ProxyGenerationResult>('generate_proxies');
+}
+
+export async function getClipPeaksIpc(targetId: string): Promise<AudioPeaks> {
+  assertTauriRuntime();
+  return invoke<AudioPeaks>('get_clip_peaks', { targetId });
+}
+
+export async function importMusicFilesIpc(paths: string[]): Promise<ProjectFile> {
+  assertTauriRuntime();
+  return invoke<ProjectFile>('import_music_files', { paths });
 }
 
 export async function setClipDecisionIpc(

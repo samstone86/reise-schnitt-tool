@@ -25,6 +25,60 @@ pub fn probe_media(ffprobe_bin: &Path, media_path: &Path) -> Result<MediaMetadat
         .and_then(|meta| meta.modified().ok())
         .map(DateTime::<Utc>::from);
 
+    let stdout = run_ffprobe_json(ffprobe_bin, media_path)?;
+
+    parse_ffprobe_json(&stdout, fallback_mtime).map_err(|err| match err {
+        CutError::ProbeFailed { reason, .. } => CutError::probe_failed(media_path, reason),
+        other => other,
+    })
+}
+
+/// Runs `ffprobe` on an audio (or video+audio) file and returns its positive duration in seconds.
+///
+/// Unlike [`probe_media`], this accepts audio-only media files (MP3, WAV, FLAC, M4A, AAC, OGG)
+/// that contain no video stream.
+pub fn probe_audio_duration(ffprobe_bin: &Path, media_path: &Path) -> Result<f64> {
+    let stdout = run_ffprobe_json(ffprobe_bin, media_path)?;
+
+    parse_audio_duration_json(&stdout).map_err(|err| match err {
+        CutError::ProbeFailed { reason, .. } => CutError::probe_failed(media_path, reason),
+        other => other,
+    })
+}
+
+/// Pure parser extracting a positive audio duration in seconds from `ffprobe` JSON output.
+///
+/// Verifies at least one `codec_type == "audio"` stream exists and prefers the audio stream's
+/// `duration`, falling back to `format.duration`.
+pub fn parse_audio_duration_json(json: &str) -> Result<f64> {
+    let parsed: FfprobeOutput = serde_json::from_str(json).map_err(|err| {
+        CutError::probe_failed(PathBuf::new(), format!("invalid ffprobe JSON: {err}"))
+    })?;
+
+    let audio_stream = parsed
+        .streams
+        .iter()
+        .find(|stream| stream.codec_type.as_deref() == Some("audio"))
+        .ok_or_else(|| {
+            CutError::probe_failed(PathBuf::new(), "no audio stream found in media file")
+        })?;
+
+    parse_positive_f64(audio_stream.duration.as_deref())
+        .or_else(|| {
+            parsed
+                .format
+                .as_ref()
+                .and_then(|fmt| parse_positive_f64(fmt.duration.as_deref()))
+        })
+        .ok_or_else(|| {
+            CutError::probe_failed(
+                PathBuf::new(),
+                "audio file has missing or non-positive duration",
+            )
+        })
+}
+
+fn run_ffprobe_json(ffprobe_bin: &Path, media_path: &Path) -> Result<String> {
     let mut cmd = Command::new(ffprobe_bin);
     cmd.args([
         "-v",
@@ -56,16 +110,11 @@ pub fn probe_media(ffprobe_bin: &Path, media_path: &Path) -> Result<MediaMetadat
         return Err(CutError::probe_failed(media_path, reason));
     }
 
-    let stdout = String::from_utf8(output.stdout).map_err(|err| {
+    String::from_utf8(output.stdout).map_err(|err| {
         CutError::probe_failed(
             media_path,
             format!("ffprobe output is not valid UTF-8: {err}"),
         )
-    })?;
-
-    parse_ffprobe_json(&stdout, fallback_mtime).map_err(|err| match err {
-        CutError::ProbeFailed { reason, .. } => CutError::probe_failed(media_path, reason),
-        other => other,
     })
 }
 
@@ -808,6 +857,99 @@ mod tests {
             "format": { "duration": "5.0" }
         }"#;
         let err = parse_ffprobe_json(audio_only, None);
+        assert!(matches!(err, Err(CutError::ProbeFailed { .. })));
+    }
+
+    #[test]
+    fn parse_audio_duration_from_mp3_and_wav_json() {
+        let mp3_json = r#"{
+            "streams": [
+                {
+                    "index": 0,
+                    "codec_type": "audio",
+                    "codec_name": "mp3",
+                    "sample_rate": "44100",
+                    "channels": 2,
+                    "duration": "184.512000"
+                }
+            ],
+            "format": {
+                "duration": "184.550000"
+            }
+        }"#;
+        let mp3_duration = parse_audio_duration_json(mp3_json).expect("parse MP3 audio duration");
+        assert!((mp3_duration - 184.512).abs() < 1e-6);
+
+        let wav_fallback_json = r#"{
+            "streams": [
+                {
+                    "index": 0,
+                    "codec_type": "audio",
+                    "codec_name": "pcm_s16le",
+                    "sample_rate": "48000",
+                    "channels": 2
+                }
+            ],
+            "format": {
+                "duration": "42.250000"
+            }
+        }"#;
+        let wav_duration = parse_audio_duration_json(wav_fallback_json)
+            .expect("parse WAV audio duration from format fallback");
+        assert!((wav_duration - 42.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn parse_audio_duration_rejects_missing_audio_stream() {
+        let video_only = r#"{
+            "streams": [
+                {
+                    "index": 0,
+                    "codec_type": "video",
+                    "codec_name": "h264",
+                    "duration": "12.0"
+                }
+            ],
+            "format": { "duration": "12.0" }
+        }"#;
+        let err = parse_audio_duration_json(video_only);
+        assert!(matches!(err, Err(CutError::ProbeFailed { .. })));
+
+        let empty_streams = r#"{ "streams": [], "format": { "duration": "10.0" } }"#;
+        let err = parse_audio_duration_json(empty_streams);
+        assert!(matches!(err, Err(CutError::ProbeFailed { .. })));
+    }
+
+    #[test]
+    fn parse_audio_duration_rejects_invalid_or_missing_duration() {
+        let missing_duration = r#"{
+            "streams": [
+                { "codec_type": "audio", "codec_name": "flac" }
+            ],
+            "format": {}
+        }"#;
+        let err = parse_audio_duration_json(missing_duration);
+        assert!(matches!(err, Err(CutError::ProbeFailed { .. })));
+
+        let zero_duration = r#"{
+            "streams": [
+                { "codec_type": "audio", "codec_name": "mp3", "duration": "0.0" }
+            ],
+            "format": { "duration": "-2.5" }
+        }"#;
+        let err = parse_audio_duration_json(zero_duration);
+        assert!(matches!(err, Err(CutError::ProbeFailed { .. })));
+
+        let non_numeric = r#"{
+            "streams": [
+                { "codec_type": "audio", "codec_name": "aac", "duration": "N/A" }
+            ],
+            "format": { "duration": "N/A" }
+        }"#;
+        let err = parse_audio_duration_json(non_numeric);
+        assert!(matches!(err, Err(CutError::ProbeFailed { .. })));
+
+        let err = parse_audio_duration_json("{invalid");
         assert!(matches!(err, Err(CutError::ProbeFailed { .. })));
     }
 }

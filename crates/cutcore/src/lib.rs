@@ -9,10 +9,12 @@ pub mod error;
 pub mod fcpxml;
 pub mod import;
 pub mod models;
+pub mod peaks;
 pub mod pipeline;
 pub mod planner;
 pub mod probe;
 pub mod project_store;
+pub mod proxies;
 pub mod thumbnails;
 pub mod time;
 pub mod url_codec;
@@ -25,4 +27,6 @@ pub use models::{
     ProjectFile, RationalTime, RejectionReason, SortOrder, TimeRange, TimeWindowMetrics,
     TimelineSettings, TrimMode, CURRENT_SCHEMA_VERSION,
 };
+pub use peaks::AudioPeaks;
 pub use pipeline::{AnalysisProgress, ProbeProgress};
+pub use proxies::{ProxyEntry, ProxyFailure, ProxyGenerationResult, ProxyProgress};

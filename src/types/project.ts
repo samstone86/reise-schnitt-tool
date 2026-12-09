@@ -277,6 +277,33 @@ export interface JobProgressEvent {
   cancelled: boolean;
 }
 
+export interface AudioPeaks {
+  sampleRateHz: number;
+  peaksPerSec: number;
+  durationSecs: number;
+  values: number[];
+}
+
+export interface ProxyEntry {
+  clipId: string;
+  proxyPath: string;
+  encoderUsed: string;
+  cached: boolean;
+}
+
+export interface ProxyFailure {
+  clipId: string;
+  reason: string;
+}
+
+export interface ProxyGenerationResult {
+  entries: ProxyEntry[];
+  generated: number;
+  reused: number;
+  failed: ProxyFailure[];
+  cancelled: boolean;
+}
+
 export function createDefaultCutRules(): CutRules {
   return {
     trimMode: 'cleanEdges',
