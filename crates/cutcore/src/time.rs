@@ -265,7 +265,10 @@ pub fn parse_smpte_timecode(tc: &str, fps_num: u32, fps_den: u32) -> Option<(Rat
         return None;
     }
 
-    let total_seconds = hh.checked_mul(3600)?.checked_add(mm * 60)?.checked_add(ss)?;
+    let total_seconds = hh
+        .checked_mul(3600)?
+        .checked_add(mm * 60)?
+        .checked_add(ss)?;
     let raw_frames = total_seconds.checked_mul(nominal_fps)?.checked_add(ff)?;
 
     let total_frames = if is_df {
