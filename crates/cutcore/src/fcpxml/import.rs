@@ -569,6 +569,8 @@ mod tests {
                 camera_model: None,
                 gps: None,
                 timecode: None,
+                timecode_fps_num: None,
+                timecode_fps_den: None,
                 probe_version: 0,
             }),
             thumbnails: Vec::new(),
@@ -722,6 +724,42 @@ mod tests {
         let bounds = imported.clips[0].source_bounds.expect("bounds");
         assert!((bounds.start_secs - 2.0).abs() < 1e-6);
         assert!((bounds.end_secs - 12.0).abs() < 1e-6);
+
+        // Verify half-rate 29.97fps tmcd stream inside 59.94fps DJI video (04:59:24;26 -> 269472203/15000s).
+        let mut dji_clip = make_clip(
+            "dji-tmcd",
+            r"D:\Videoschnitt\DJI_0154.MP4",
+            2688,
+            1512,
+            60_000,
+            1001,
+            33.166467,
+            true,
+        );
+        if let Some(meta) = dji_clip.metadata.as_mut() {
+            meta.timecode = Some("04:59:24;26".to_string());
+            meta.timecode_fps_num = Some(30_000);
+            meta.timecode_fps_den = Some(1001);
+        }
+        let dji_plan = crate::models::CutPlan {
+            created_at: chrono::Utc::now(),
+            seed: 1,
+            timeline: timeline.clone(),
+            total_duration: RationalTime::from_frames(600, 60, 1).expect("10s"),
+            entries: vec![CutEntry {
+                clip_id: "dji-tmcd".to_string(),
+                source_path: PathBuf::from(r"D:\Videoschnitt\DJI_0154.MP4"),
+                in_point: RationalTime::zero(),
+                duration: RationalTime::from_frames(600, 60, 1).expect("10s"),
+                timeline_offset: RationalTime::zero(),
+                gain_db: None,
+                speech_protected: false,
+                end_click_trimmed: false,
+            }],
+            excluded_clip_ids: Vec::new(),
+        };
+        let dji_xml = export_fcpxml("DJI TMCD", &timeline, &dji_plan, &[dji_clip]).expect("export");
+        assert!(dji_xml.contains("start=\"269472203/15000s\""));
     }
 
     #[test]

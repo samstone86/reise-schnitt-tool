@@ -228,10 +228,14 @@ pub fn export_fcpxml(
             } else {
                 timeline.fps_den
             };
+            let (tc_fps_num, tc_fps_den) = match (meta.timecode_fps_num, meta.timecode_fps_den) {
+                (Some(n), Some(d)) if n > 0 && d > 0 => (n, d),
+                _ => (fps_num, fps_den),
+            };
             let (start_tc, tc_fmt) = meta
                 .timecode
                 .as_deref()
-                .and_then(|tc| parse_smpte_timecode(tc, fps_num, fps_den))
+                .and_then(|tc| parse_smpte_timecode(tc, tc_fps_num, tc_fps_den))
                 .map(|(rt, is_df)| (rt, if is_df { "DF" } else { "NDF" }))
                 .unwrap_or_else(|| {
                     (

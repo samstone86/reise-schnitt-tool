@@ -866,6 +866,7 @@ async fn export_fcpxml(
                             clip.metadata = meta.clone();
                         }
                     }
+                    project.last_cut_plan = None;
                 }
             }
         }

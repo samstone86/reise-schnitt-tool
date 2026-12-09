@@ -222,7 +222,7 @@ pub fn save_cached_analysis(
 }
 
 /// Current probe cache schema version; increment whenever `MediaMetadata` gains new probed fields.
-const CURRENT_PROBE_CACHE_VERSION: u32 = 2;
+const CURRENT_PROBE_CACHE_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -503,6 +503,8 @@ mod tests {
                     altitude: Some(14.0),
                 }),
                 timecode: Some("11:42:07:00".to_string()),
+                timecode_fps_num: None,
+                timecode_fps_den: None,
                 probe_version: crate::models::CURRENT_PROBE_VERSION,
             }),
             thumbnails: vec![PathBuf::from(".cutcache/thumbnails/clip-001_0.jpg")],
@@ -702,6 +704,8 @@ mod tests {
                 altitude: Some(408.0),
             }),
             timecode: None,
+            timecode_fps_num: None,
+            timecode_fps_den: None,
             probe_version: crate::models::CURRENT_PROBE_VERSION,
         };
 

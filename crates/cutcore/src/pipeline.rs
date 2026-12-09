@@ -474,6 +474,8 @@ mod tests {
             camera_model: None,
             gps: None,
             timecode: None,
+            timecode_fps_num: None,
+            timecode_fps_den: None,
             probe_version: 0,
         }
     }

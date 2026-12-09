@@ -94,11 +94,15 @@ pub fn parse_ffprobe_json(
         CutError::probe_failed(PathBuf::new(), "video stream has missing or zero height")
     })?;
 
-    let duration_secs = parsed
-        .format
-        .as_ref()
-        .and_then(|fmt| parse_positive_f64(fmt.duration.as_deref()))
-        .or_else(|| parse_positive_f64(video_stream.duration.as_deref()))
+    // Prefer the primary video stream duration over container format duration so trailing
+    // audio-packet padding never causes FCPXML clip durations to exceed the video stream.
+    let duration_secs = parse_positive_f64(video_stream.duration.as_deref())
+        .or_else(|| {
+            parsed
+                .format
+                .as_ref()
+                .and_then(|fmt| parse_positive_f64(fmt.duration.as_deref()))
+        })
         .unwrap_or(0.0);
 
     let (fps_num, fps_den) = parse_frame_rate(video_stream.avg_frame_rate.as_deref())
@@ -135,7 +139,8 @@ pub fn parse_ffprobe_json(
     let creation_time = extract_creation_time(format_tags, video_tags).or(fallback_mtime);
     let camera_model = extract_camera_model(format_tags, video_tags);
     let gps = extract_gps(format_tags, video_tags);
-    let timecode = extract_timecode(&parsed.streams, format_tags, video_tags);
+    let (timecode, timecode_fps_num, timecode_fps_den) =
+        extract_timecode(&parsed.streams, format_tags, video_tags);
 
     Ok(MediaMetadata {
         duration_secs,
@@ -155,6 +160,8 @@ pub fn parse_ffprobe_json(
         camera_model,
         gps,
         timecode,
+        timecode_fps_num,
+        timecode_fps_den,
         probe_version: CURRENT_PROBE_VERSION,
     })
 }
@@ -193,6 +200,8 @@ struct FfprobeStream {
     avg_frame_rate: Option<String>,
     #[serde(default)]
     r_frame_rate: Option<String>,
+    #[serde(default)]
+    time_base: Option<String>,
     #[serde(default)]
     pix_fmt: Option<String>,
     #[serde(default)]
@@ -484,7 +493,7 @@ fn extract_timecode(
     streams: &[FfprobeStream],
     format_tags: Option<&HashMap<String, String>>,
     video_tags: Option<&HashMap<String, String>>,
-) -> Option<String> {
+) -> (Option<String>, Option<u32>, Option<u32>) {
     for stream in streams {
         let is_tmcd = stream
             .codec_tag_string
@@ -499,7 +508,14 @@ fn extract_timecode(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                return Some(tc.to_string());
+                let tc_fps = parse_frame_rate(stream.avg_frame_rate.as_deref())
+                    .or_else(|| parse_frame_rate(stream.r_frame_rate.as_deref()))
+                    .or_else(|| parse_time_base_as_fps(stream.time_base.as_deref()));
+                let (tc_num, tc_den) = match tc_fps {
+                    Some((n, d)) => (Some(n), Some(d)),
+                    None => (None, None),
+                };
+                return (Some(tc.to_string()), tc_num, tc_den);
             }
         }
     }
@@ -509,7 +525,7 @@ fn extract_timecode(
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            return Some(tc.to_string());
+            return (Some(tc.to_string()), None, None);
         }
     }
 
@@ -518,7 +534,14 @@ fn extract_timecode(
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            return Some(tc.to_string());
+            let tc_fps = parse_frame_rate(stream.avg_frame_rate.as_deref())
+                .or_else(|| parse_frame_rate(stream.r_frame_rate.as_deref()))
+                .or_else(|| parse_time_base_as_fps(stream.time_base.as_deref()));
+            let (tc_num, tc_den) = match tc_fps {
+                Some((n, d)) => (Some(n), Some(d)),
+                None => (None, None),
+            };
+            return (Some(tc.to_string()), tc_num, tc_den);
         }
     }
 
@@ -527,11 +550,23 @@ fn extract_timecode(
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            return Some(tc.to_string());
+            return (Some(tc.to_string()), None, None);
         }
     }
 
-    None
+    (None, None, None)
+}
+
+/// Converts a stream `time_base` string like `"1001/30000"` into an inverted FPS `(30000, 1001)`
+/// when it represents a plausible video/timecode frame rate (`15..=120` fps).
+fn parse_time_base_as_fps(raw: Option<&str>) -> Option<(u32, u32)> {
+    let (tb_num, tb_den) = parse_frame_rate(raw)?;
+    let fps = f64::from(tb_den) / f64::from(tb_num);
+    if (15.0..=120.0).contains(&fps) {
+        Some((tb_den, tb_num))
+    } else {
+        None
+    }
 }
 
 fn combine_make_model(make: Option<&str>, model: Option<&str>) -> Option<String> {

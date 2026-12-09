@@ -61,6 +61,8 @@ export interface MediaMetadata {
   cameraModel: string | null;
   gps: GpsCoords | null;
   timecode?: string | null;
+  timecodeFpsNum?: number | null;
+  timecodeFpsDen?: number | null;
   probeVersion?: number;
 }
 

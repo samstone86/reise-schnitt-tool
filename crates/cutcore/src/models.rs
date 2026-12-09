@@ -218,7 +218,7 @@ pub struct GpsCoords {
 }
 
 /// Current schema version for `MediaMetadata` probing; bump when new probed fields are added.
-pub const CURRENT_PROBE_VERSION: u32 = 2;
+pub const CURRENT_PROBE_VERSION: u32 = 3;
 
 /// Technical metadata extracted from a media file via `ffprobe`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -259,6 +259,12 @@ pub struct MediaMetadata {
     /// Embedded SMPTE start timecode (e.g. `"11:42:07:00"` or `"11:42:07;00"`), if present.
     #[serde(default)]
     pub timecode: Option<String>,
+    /// Optional numerator of the `tmcd` timecode stream frame rate (e.g. `30000` for 29.97fps `tmcd` in 59.94fps video).
+    #[serde(default)]
+    pub timecode_fps_num: Option<u32>,
+    /// Optional denominator of the `tmcd` timecode stream frame rate (e.g. `1001`).
+    #[serde(default)]
+    pub timecode_fps_den: Option<u32>,
     /// Prober schema version used to populate this metadata (`0` for legacy cached projects).
     #[serde(default)]
     pub probe_version: u32,
