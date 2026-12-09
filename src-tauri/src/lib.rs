@@ -521,7 +521,9 @@ async fn probe_missing_clips(
             .clips
             .iter()
             .filter(|c| {
-                c.metadata.is_none()
+                c.metadata
+                    .as_ref()
+                    .is_none_or(|m| m.probe_version < cutcore::models::CURRENT_PROBE_VERSION)
                     || !are_thumbnails_valid(&c.thumbnails, DEFAULT_THUMBNAIL_COUNT)
             })
             .cloned()
@@ -803,10 +805,70 @@ async fn generate_cut_plan(state: State<'_, AppState>) -> Result<ProjectFile, St
 
 /// Exports the active project's cut plan (generating one if none exists yet) as FCPXML to `output_path`.
 #[tauri::command]
-async fn export_fcpxml(output_path: String, state: State<'_, AppState>) -> Result<String, String> {
+async fn export_fcpxml(
+    output_path: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
     let trimmed_output = output_path.trim();
     if trimmed_output.is_empty() {
         return Err("Bitte wählen Sie einen Speicherort für die FCPXML-Datei aus.".to_string());
+    }
+
+    // Refresh stale legacy probe metadata (e.g. missing embedded SMPTE timecodes)
+    // before exporting so existing projects work seamlessly without manual re-import.
+    let stale_project_clips: Option<(PathBuf, Vec<Clip>)> = {
+        let guard = state.project.lock().await;
+        let Some(project) = guard.as_ref() else {
+            return Err(NO_PROJECT_ERROR.to_string());
+        };
+        let has_stale = project.clips.iter().any(|c| {
+            c.metadata
+                .as_ref()
+                .is_some_and(|m| m.probe_version < cutcore::models::CURRENT_PROBE_VERSION)
+        });
+        if has_stale {
+            Some((project.project_dir.clone(), project.clips.clone()))
+        } else {
+            None
+        }
+    };
+
+    if let Some((project_dir, mut clips_copy)) = stale_project_clips {
+        if let Some(ffprobe_bin) = sidecar::resolve_ffprobe(&app) {
+            info!(
+                "Refreshing legacy clip metadata (including embedded timecodes) before FCPXML export"
+            );
+            let (updated_clips, refreshed_count) = tokio::task::spawn_blocking(move || {
+                let count = cutcore::pipeline::refresh_stale_probes(
+                    &project_dir,
+                    &mut clips_copy,
+                    &ffprobe_bin,
+                );
+                (clips_copy, count)
+            })
+            .await
+            .map_err(|err| {
+                error!(error = %err, "Background metadata refresh before export failed");
+                format!("Metadaten-Aktualisierung vor dem Export fehlgeschlagen: {err}")
+            })?;
+
+            if refreshed_count > 0 {
+                let refreshed_map: HashMap<String, Option<cutcore::models::MediaMetadata>> =
+                    updated_clips
+                        .into_iter()
+                        .map(|c| (c.id, c.metadata))
+                        .collect();
+                let mut guard = state.project.lock().await;
+                if let Some(project) = guard.as_mut() {
+                    for clip in &mut project.clips {
+                        if let Some(meta) = refreshed_map.get(&clip.id) {
+                            clip.metadata = meta.clone();
+                        }
+                    }
+                }
+            }
+        }
     }
 
     let mut guard = state.project.lock().await;

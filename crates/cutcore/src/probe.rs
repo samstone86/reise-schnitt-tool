@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::error::{CutError, Result};
-use crate::models::{GpsCoords, MediaMetadata, Orientation};
+use crate::models::{GpsCoords, MediaMetadata, Orientation, CURRENT_PROBE_VERSION};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -155,6 +155,7 @@ pub fn parse_ffprobe_json(
         camera_model,
         gps,
         timecode,
+        probe_version: CURRENT_PROBE_VERSION,
     })
 }
 
@@ -505,6 +506,15 @@ fn extract_timecode(
 
     if let Some(tags) = video_tags {
         if let Some(tc) = get_tag_ci(tags, "timecode")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(tc.to_string());
+        }
+    }
+
+    for stream in streams {
+        if let Some(tc) = get_tag_ci(&stream.tags, "timecode")
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {

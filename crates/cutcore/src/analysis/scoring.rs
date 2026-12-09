@@ -362,6 +362,7 @@ mod tests {
             camera_model: None,
             gps: None,
             timecode: None,
+            probe_version: 0,
         }
     }
 

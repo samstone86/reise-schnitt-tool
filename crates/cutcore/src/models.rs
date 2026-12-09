@@ -217,6 +217,9 @@ pub struct GpsCoords {
     pub altitude: Option<f64>,
 }
 
+/// Current schema version for `MediaMetadata` probing; bump when new probed fields are added.
+pub const CURRENT_PROBE_VERSION: u32 = 2;
+
 /// Technical metadata extracted from a media file via `ffprobe`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -256,6 +259,9 @@ pub struct MediaMetadata {
     /// Embedded SMPTE start timecode (e.g. `"11:42:07:00"` or `"11:42:07;00"`), if present.
     #[serde(default)]
     pub timecode: Option<String>,
+    /// Prober schema version used to populate this metadata (`0` for legacy cached projects).
+    #[serde(default)]
+    pub probe_version: u32,
 }
 
 impl MediaMetadata {

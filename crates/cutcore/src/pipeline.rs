@@ -212,6 +212,51 @@ where
     was_cancelled
 }
 
+/// Refreshes stale legacy `MediaMetadata` (where `probe_version < CURRENT_PROBE_VERSION`)
+/// in parallel using `ffprobe`, updating both each clip and the on-disk probe cache.
+///
+/// Returns the number of clips whose metadata was successfully refreshed.
+pub fn refresh_stale_probes(project_dir: &Path, clips: &mut [Clip], ffprobe_bin: &Path) -> usize {
+    let refreshed_count = AtomicUsize::new(0);
+
+    clips.par_iter_mut().for_each(|clip| {
+        let is_stale = clip
+            .metadata
+            .as_ref()
+            .is_some_and(|m| m.probe_version < crate::models::CURRENT_PROBE_VERSION);
+        if !is_stale {
+            return;
+        }
+
+        let cache_key = clip.cache_key();
+        match probe::probe_media(ffprobe_bin, &clip.source_path) {
+            Ok(meta) => {
+                if let Err(err) =
+                    project_store::save_cached_probe(project_dir, &clip.id, &cache_key, &meta)
+                {
+                    tracing::warn!(
+                        clip_id = %clip.id,
+                        error = %err,
+                        "Failed to save refreshed probe cache"
+                    );
+                }
+                clip.metadata = Some(meta);
+                refreshed_count.fetch_add(1, Ordering::SeqCst);
+            }
+            Err(err) => {
+                tracing::warn!(
+                    clip_id = %clip.id,
+                    path = %clip.source_path.display(),
+                    error = %err,
+                    "Failed to refresh stale clip metadata"
+                );
+            }
+        }
+    });
+
+    refreshed_count.load(Ordering::SeqCst)
+}
+
 /// Runs parallel visual and audio quality analysis and evaluates [`CutRules`]
 /// across `clips`.
 ///
@@ -429,6 +474,7 @@ mod tests {
             camera_model: None,
             gps: None,
             timecode: None,
+            probe_version: 0,
         }
     }
 

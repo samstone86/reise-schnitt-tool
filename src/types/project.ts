@@ -61,6 +61,7 @@ export interface MediaMetadata {
   cameraModel: string | null;
   gps: GpsCoords | null;
   timecode?: string | null;
+  probeVersion?: number;
 }
 
 export interface AnalysisCacheKey {

@@ -503,6 +503,7 @@ mod tests {
                     altitude: Some(14.0),
                 }),
                 timecode: Some("11:42:07:00".to_string()),
+                probe_version: crate::models::CURRENT_PROBE_VERSION,
             }),
             thumbnails: vec![PathBuf::from(".cutcache/thumbnails/clip-001_0.jpg")],
             analysis: Some(sample_analysis(cache_key)),
@@ -701,6 +702,7 @@ mod tests {
                 altitude: Some(408.0),
             }),
             timecode: None,
+            probe_version: crate::models::CURRENT_PROBE_VERSION,
         };
 
         // Missing file -> Ok(None).
