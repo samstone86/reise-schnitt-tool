@@ -121,6 +121,15 @@ export interface CameraOffset {
   offsetSecs: number;
 }
 
+export interface CameraGroupSummary {
+  cameraKey: string;
+  clipCount: number;
+  earliestUtc: string | null;
+  latestUtc: string | null;
+  currentOffsetSecs: number;
+  suggestedOffsetSecs: number | null;
+}
+
 export type VarietyPreset = 'calm' | 'balanced' | 'dynamic';
 
 export interface VarietyRules {

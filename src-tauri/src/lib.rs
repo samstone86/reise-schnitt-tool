@@ -6,17 +6,19 @@
 
 pub mod sidecar;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use cutcore::analysis::evaluate_clip_decision;
+use cutcore::camera_sync::{normalize_camera_key, summarize_cameras, CameraGroupSummary};
 use cutcore::fcpxml::{export_fcpxml_to_file, import_fcpxml_file, ImportedClipRef};
 use cutcore::import::{detect_dominant_timeline_settings, scan_folders_recursive};
 use cutcore::models::{
-    Clip, ClipDecision, CutRules, ImportSource, ProjectFile, SortOrder, TimelineSettings,
+    CameraOffset, Clip, ClipDecision, CutRules, ImportSource, ProjectFile, SortOrder,
+    TimelineSettings,
 };
 use cutcore::pipeline::{
     analyze_clips as run_analyze_clips, probe_and_thumbnail_clips, AnalysisProgress, ProbeProgress,
@@ -273,6 +275,64 @@ async fn update_timeline_settings(
     })?;
 
     info!(name = %project.name, "Updated timeline settings");
+    Ok(project.clone())
+}
+
+/// Returns per-camera summary statistics and full-hour timezone offset suggestions
+/// for the currently loaded project.
+#[tauri::command]
+async fn get_camera_summaries(
+    state: State<'_, AppState>,
+) -> Result<Vec<CameraGroupSummary>, String> {
+    let guard = state.project.lock().await;
+    let Some(project) = guard.as_ref() else {
+        return Err(NO_PROJECT_ERROR.to_string());
+    };
+
+    Ok(summarize_cameras(&project.clips, &project.camera_offsets))
+}
+
+/// Updates per-camera clock offsets for the active project, clears any stale cut plan,
+/// persists the project, and returns the updated state.
+#[tauri::command]
+async fn update_camera_offsets(
+    offsets: Vec<CameraOffset>,
+    state: State<'_, AppState>,
+) -> Result<ProjectFile, String> {
+    let mut guard = state.project.lock().await;
+    let Some(project) = guard.as_mut() else {
+        return Err(NO_PROJECT_ERROR.to_string());
+    };
+
+    let mut normalized_map: BTreeMap<String, i64> = BTreeMap::new();
+    for offset in offsets {
+        let key = normalize_camera_key(Some(offset.camera_key.as_str()));
+        if offset.offset_secs == 0 {
+            normalized_map.remove(&key);
+        } else {
+            normalized_map.insert(key, offset.offset_secs);
+        }
+    }
+
+    project.camera_offsets = normalized_map
+        .into_iter()
+        .map(|(camera_key, offset_secs)| CameraOffset {
+            camera_key,
+            offset_secs,
+        })
+        .collect();
+    project.last_cut_plan = None;
+
+    project_store::save_project(project).map_err(|err| {
+        error!(error = %err, "Failed to save updated camera offsets");
+        format!("Kamera-Zeitversatz konnte nicht gespeichert werden: {err}")
+    })?;
+
+    info!(
+        name = %project.name,
+        offsets = project.camera_offsets.len(),
+        "Updated camera offsets"
+    );
     Ok(project.clone())
 }
 
@@ -984,6 +1044,8 @@ pub fn run() {
             get_project_state,
             update_cut_rules,
             update_timeline_settings,
+            get_camera_summaries,
+            update_camera_offsets,
             import_folders,
             probe_missing_clips,
             analyze_clips,

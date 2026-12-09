@@ -3,6 +3,9 @@ import { defineStore } from 'pinia';
 import type {
   AppInfo,
   AppTab,
+  CameraGroupSummary,
+  CameraOffset,
+  Clip,
   ClipDecision,
   CutRules,
   JobProgressEvent,
@@ -18,6 +21,7 @@ import {
   formatIpcError,
   generateCutPlanIpc,
   getAppInfoIpc,
+  getCameraSummariesIpc,
   getProjectStateIpc,
   importFcpxmlIpc,
   importFoldersIpc,
@@ -28,9 +32,30 @@ import {
   revealInFolderIpc,
   saveProjectIpc,
   setClipDecisionIpc,
+  updateCameraOffsetsIpc,
   updateCutRulesIpc,
   updateTimelineSettingsIpc,
 } from '@/services/tauri';
+
+const UNKNOWN_CAMERA_KEY = 'Unbekannte Kamera';
+
+export function normalizeCameraKey(cameraModel: string | null | undefined): string {
+  const trimmed = cameraModel?.trim() ?? '';
+  return trimmed.length > 0 ? trimmed : UNKNOWN_CAMERA_KEY;
+}
+
+export function formatOffsetSecs(offsetSecs: number): string {
+  const rounded = Math.round(offsetSecs);
+  const sign = rounded < 0 ? '-' : '+';
+  const abs = Math.abs(rounded);
+  const hours = Math.floor(abs / 3600);
+  const minutes = Math.floor((abs % 3600) / 60);
+  const seconds = abs % 60;
+  const hh = String(hours).padStart(2, '0');
+  const mm = String(minutes).padStart(2, '0');
+  const ss = String(seconds).padStart(2, '0');
+  return `${sign}${hh}:${mm}:${ss}`;
+}
 
 export const useProjectStore = defineStore('project', () => {
   const project = ref<ProjectFile | null>(null);
@@ -49,6 +74,7 @@ export const useProjectStore = defineStore('project', () => {
   const isCancelling = ref<boolean>(false);
   const appInfoLoaded = ref<boolean>(false);
   const isTauri = ref<boolean>(isTauriRuntime());
+  const cameraSummaries = ref<CameraGroupSummary[]>([]);
 
   let unlistenProgress: (() => void) | null = null;
 
@@ -113,6 +139,9 @@ export const useProjectStore = defineStore('project', () => {
       appInfoLoaded.value = true;
       if (existingProject) {
         project.value = existingProject;
+        await refreshCameraSummaries();
+      } else {
+        cameraSummaries.value = [];
       }
       if (!unlistenProgress) {
         unlistenProgress = await listenJobProgress((event) => {
@@ -153,6 +182,7 @@ export const useProjectStore = defineStore('project', () => {
     try {
       const created = await createProjectIpc(name, projectDir);
       project.value = created;
+      cameraSummaries.value = [];
       lastExportPath.value = null;
       statusMessage.value = `Projekt „${created.name}“ wurde erstellt.`;
       return true;
@@ -174,6 +204,7 @@ export const useProjectStore = defineStore('project', () => {
       const opened = await openProjectIpc(projectDir);
       project.value = opened;
       lastExportPath.value = null;
+      await refreshCameraSummaries();
       statusMessage.value = `Projekt „${opened.name}“ wurde geöffnet.`;
       return true;
     } catch (err) {
@@ -235,6 +266,60 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  async function refreshCameraSummaries(): Promise<void> {
+    if (!isTauri.value || !project.value) {
+      cameraSummaries.value = [];
+      return;
+    }
+    try {
+      cameraSummaries.value = await getCameraSummariesIpc();
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+    }
+  }
+
+  async function updateCameraOffsets(offsets: CameraOffset[]): Promise<boolean> {
+    clearError();
+    clearStatus();
+    isBusy.value = true;
+    busyLabel.value = 'Kamera-Zeitversatz wird gespeichert…';
+    try {
+      project.value = await updateCameraOffsetsIpc(offsets);
+      await refreshCameraSummaries();
+      statusMessage.value = 'Kamera-Zeitversatz gespeichert.';
+      return true;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return false;
+    } finally {
+      busyLabel.value = null;
+      isBusy.value = false;
+    }
+  }
+
+  function getCameraOffsetSecs(cameraModel: string | null | undefined): number {
+    const offsets = project.value?.cameraOffsets ?? [];
+    if (offsets.length === 0) {
+      return 0;
+    }
+    const targetKey = normalizeCameraKey(cameraModel);
+    const match = offsets.find((entry) => normalizeCameraKey(entry.cameraKey) === targetKey);
+    return match ? match.offsetSecs : 0;
+  }
+
+  function getEffectiveClipTimestampMs(clip: Clip): number | null {
+    const rawTime = clip.metadata?.creationTime;
+    if (!rawTime) {
+      return null;
+    }
+    const parsedMs = Date.parse(rawTime);
+    if (!Number.isFinite(parsedMs)) {
+      return null;
+    }
+    const offsetSecs = getCameraOffsetSecs(clip.metadata?.cameraModel);
+    return parsedMs + offsetSecs * 1000;
+  }
+
   async function importFcpxml(fcpxmlPath: string): Promise<boolean> {
     clearError();
     clearStatus();
@@ -243,6 +328,7 @@ export const useProjectStore = defineStore('project', () => {
     try {
       const updated = await importFcpxmlIpc(fcpxmlPath);
       project.value = updated;
+      await refreshCameraSummaries();
       statusMessage.value = `FCPXML importiert: ${updated.clips.length} Clips im Projekt.`;
       return true;
     } catch (err) {
@@ -267,6 +353,7 @@ export const useProjectStore = defineStore('project', () => {
     try {
       const updated = await importFoldersIpc(folderPaths);
       project.value = updated;
+      await refreshCameraSummaries();
       statusMessage.value = `Ordner importiert: ${updated.clips.length} Clips im Projekt.`;
       return true;
     } catch (err) {
@@ -290,6 +377,7 @@ export const useProjectStore = defineStore('project', () => {
     try {
       const updated = await probeMissingClipsIpc();
       project.value = updated;
+      await refreshCameraSummaries();
       statusMessage.value = `Metadaten & Vorschaubilder aktualisiert (${updated.clips.length} Clips im Projekt).`;
       return true;
     } catch (err) {
@@ -417,6 +505,7 @@ export const useProjectStore = defineStore('project', () => {
     isCancelling,
     appInfoLoaded,
     isTauri,
+    cameraSummaries,
     hasProject,
     totalClipCount,
     activeClipCount,
@@ -438,6 +527,10 @@ export const useProjectStore = defineStore('project', () => {
     saveProject,
     updateRules,
     updateTimeline,
+    refreshCameraSummaries,
+    updateCameraOffsets,
+    getCameraOffsetSecs,
+    getEffectiveClipTimestampMs,
     importFcpxml,
     importFolders,
     probeMissingClips,

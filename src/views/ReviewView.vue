@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import CameraSyncPanel from '@/components/CameraSyncPanel.vue';
 import ClipCard from '@/components/ClipCard.vue';
-import { useProjectStore } from '@/stores/projectStore';
+import { formatOffsetSecs, useProjectStore } from '@/stores/projectStore';
 import type { Clip, ClipDecision, SortOrder } from '@/types/project';
 
 type ClipFilter = 'all' | 'keep' | 'rejected' | 'favorite' | 'portrait';
@@ -43,16 +44,51 @@ const filterOptions: Array<{ id: ClipFilter; label: string }> = [
   { id: 'portrait', label: 'Hochformat' },
 ];
 
+const dateTimeFormatter = new Intl.DateTimeFormat('de-DE', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
 function getChronologicalTimestamp(clip: Clip): number {
-  const raw = clip.metadata?.creationTime;
-  if (raw) {
-    const ms = Date.parse(raw);
-    if (!Number.isNaN(ms)) {
-      return ms;
-    }
+  const effectiveMs = store.getEffectiveClipTimestampMs(clip);
+  if (effectiveMs !== null) {
+    return effectiveMs;
   }
   return clip.modifiedUnixSecs * 1000;
 }
+
+interface ClipSyncInfo {
+  effectiveLabel: string;
+  offsetLabel: string;
+  tooltip: string;
+}
+
+function getClipSyncInfo(clip: Clip): ClipSyncInfo | null {
+  const offsetSecs = store.getCameraOffsetSecs(clip.metadata?.cameraModel);
+  if (offsetSecs === 0) {
+    return null;
+  }
+  const effectiveMs = store.getEffectiveClipTimestampMs(clip);
+  const raw = clip.metadata?.creationTime;
+  if (effectiveMs === null || !raw) {
+    return null;
+  }
+  const rawMs = Date.parse(raw);
+  const originalLabel = Number.isNaN(rawMs) ? raw : dateTimeFormatter.format(new Date(rawMs));
+  const effectiveLabel = dateTimeFormatter.format(new Date(effectiveMs));
+  const offsetLabel = formatOffsetSecs(offsetSecs);
+  return {
+    effectiveLabel,
+    offsetLabel,
+    tooltip: `Originalzeit: ${originalLabel} (Versatz ${offsetLabel})`,
+  };
+}
+
+onMounted(() => {
+  if (store.hasProject) {
+    void store.refreshCameraSummaries();
+  }
+});
 
 const displayedClips = computed(() => {
   const query = normalizedSearch.value;
@@ -250,19 +286,35 @@ async function handleClipDecision(clipId: string, decision: ClipDecision): Promi
       </button>
     </div>
 
+    <!-- Kamera-Zeitversatz & Synchronisation -->
+    <CameraSyncPanel v-if="store.probedClipCount > 0" />
+
     <!-- Clip-Karten-Grid -->
     <section
       v-if="displayedClips.length > 0"
       class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
       aria-label="Clip-Übersicht"
     >
-      <ClipCard
-        v-for="clip in displayedClips"
-        :key="clip.id"
-        :clip="clip"
-        :disabled="store.isBusy || updatingClipId === clip.id"
-        @decide="handleClipDecision"
-      />
+      <div v-for="clip in displayedClips" :key="clip.id" class="flex min-w-0 flex-col gap-1.5">
+        <ClipCard
+          class="flex-1"
+          :clip="clip"
+          :disabled="store.isBusy || updatingClipId === clip.id"
+          @decide="handleClipDecision"
+        />
+        <div
+          v-if="getClipSyncInfo(clip)"
+          class="flex items-center justify-between gap-2 rounded-field border border-primary/30 bg-base-200 px-3 py-1.5 text-xs"
+          :title="getClipSyncInfo(clip)?.tooltip"
+        >
+          <span class="truncate text-base-content/80">
+            Korrigiert: {{ getClipSyncInfo(clip)?.effectiveLabel }}
+          </span>
+          <span class="badge badge-xs badge-primary badge-soft shrink-0 font-mono">
+            ({{ getClipSyncInfo(clip)?.offsetLabel }})
+          </span>
+        </div>
+      </div>
     </section>
 
     <!-- Filter-Leerzustand -->

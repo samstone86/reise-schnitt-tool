@@ -11,10 +11,11 @@ use std::cmp::Ordering;
 
 use chrono::Utc;
 
+use crate::camera_sync::effective_clip_timestamp_millis;
 use crate::error::{CutError, Result};
 use crate::models::{
-    Clip, ClipDecision, CutEntry, CutPlan, CutRules, ProjectFile, RationalTime, SortOrder,
-    TimeRange, TimelineSettings,
+    CameraOffset, Clip, ClipDecision, CutEntry, CutPlan, CutRules, ProjectFile, RationalTime,
+    SortOrder, TimeRange, TimelineSettings,
 };
 
 pub use normalize::compute_clip_gain_db;
@@ -32,28 +33,48 @@ const MIN_DURATION_EPSILON_SECS: f64 = 1e-6;
 
 /// Generates a deterministic, frame-accurate [`CutPlan`] for the given [`ProjectFile`].
 ///
-/// Delegates to [`generate_cut_plan_from_parts`] using the project's clips, rules,
-/// and timeline settings.
+/// Delegates to [`generate_cut_plan_from_parts_with_offsets`] using the project's clips, rules,
+/// timeline settings, and per-camera clock offsets.
 pub fn generate_cut_plan(project: &ProjectFile) -> Result<CutPlan> {
-    generate_cut_plan_from_parts(&project.clips, &project.rules, &project.timeline)
+    generate_cut_plan_from_parts_with_offsets(
+        &project.clips,
+        &project.rules,
+        &project.timeline,
+        &project.camera_offsets,
+    )
 }
 
-/// Generates a deterministic, frame-accurate [`CutPlan`] from raw clip, rule, and timeline slices.
+/// Generates a deterministic, frame-accurate [`CutPlan`] from raw clip, rule, and timeline slices
+/// without camera clock offsets.
+///
+/// Delegates to [`generate_cut_plan_from_parts_with_offsets`] with an empty offset slice.
+pub fn generate_cut_plan_from_parts(
+    clips: &[Clip],
+    rules: &CutRules,
+    timeline: &TimelineSettings,
+) -> Result<CutPlan> {
+    generate_cut_plan_from_parts_with_offsets(clips, rules, timeline, &[])
+}
+
+/// Generates a deterministic, frame-accurate [`CutPlan`] from raw clip, rule, timeline, and
+/// camera-offset slices.
 ///
 /// # Behavior
 /// 1. Validates that `timeline.fps_num > 0` and `timeline.fps_den > 0`.
 /// 2. Partitions clips: [`ClipDecision::Rejected`] clips and clips without valid
 ///    [`effective_source_bounds`] are placed into [`CutPlan::excluded_clip_ids`].
-/// 3. Sorts remaining candidate clips deterministically according to `rules.sort_order`,
-///    breaking ties with a seeded FNV-1a hash of `(rules.seed, clip.id)` and then `clip.id`.
+/// 3. Sorts remaining candidate clips deterministically according to `rules.sort_order`
+///    (applying `camera_offsets` non-destructively to chronological timestamps), breaking ties
+///    with a seeded FNV-1a hash of `(rules.seed, clip.id)` and then `clip.id`.
 /// 4. Trims each clip via [`select_clip_trim`], snaps In/Out points to exact timeline frames
 ///    clamped within the clip's source bounds, rejects clips whose snapped duration falls below
 ///    `rules.min_clip_duration_secs`, computes optional O-Ton gain via [`compute_clip_gain_db`],
 ///    and accumulates exact [`RationalTime`] timeline offsets with zero cumulative drift.
-pub fn generate_cut_plan_from_parts(
+pub fn generate_cut_plan_from_parts_with_offsets(
     clips: &[Clip],
     rules: &CutRules,
     timeline: &TimelineSettings,
+    camera_offsets: &[CameraOffset],
 ) -> Result<CutPlan> {
     if timeline.fps_num == 0 || timeline.fps_den == 0 {
         return Err(CutError::InvalidTime(format!(
@@ -77,7 +98,9 @@ pub fn generate_cut_plan_from_parts(
         }
     }
 
-    candidates.sort_by(|(a, _), (b, _)| compare_clips(a, b, rules.sort_order, rules.seed));
+    candidates.sort_by(|(a, _), (b, _)| {
+        compare_clips(a, b, rules.sort_order, rules.seed, camera_offsets)
+    });
 
     let mut entries: Vec<CutEntry> = Vec::with_capacity(candidates.len());
     let mut running_offset = RationalTime::zero();
@@ -188,11 +211,18 @@ fn seconds_to_exact_frames(secs: f64, fps_num: u32, fps_den: u32) -> Result<f64>
     Ok(exact_frames)
 }
 
-/// Compares two candidate clips deterministically according to `sort_order` and `seed`.
-fn compare_clips(a: &Clip, b: &Clip, sort_order: SortOrder, seed: u64) -> Ordering {
+/// Compares two candidate clips deterministically according to `sort_order`, `seed`, and
+/// non-destructive `camera_offsets`.
+fn compare_clips(
+    a: &Clip,
+    b: &Clip,
+    sort_order: SortOrder,
+    seed: u64,
+    camera_offsets: &[CameraOffset],
+) -> Ordering {
     match sort_order {
-        SortOrder::Chronological => clip_timestamp_millis(a)
-            .cmp(&clip_timestamp_millis(b))
+        SortOrder::Chronological => clip_timestamp_millis(a, camera_offsets)
+            .cmp(&clip_timestamp_millis(b, camera_offsets))
             .then_with(|| compare_tie_break(a, b, seed)),
         SortOrder::TimelineOrder => {
             let a_key = match a.timeline_index {
@@ -205,13 +235,19 @@ fn compare_clips(a: &Clip, b: &Clip, sort_order: SortOrder, seed: u64) -> Orderi
             };
             a_key
                 .cmp(&b_key)
-                .then_with(|| clip_timestamp_millis(a).cmp(&clip_timestamp_millis(b)))
+                .then_with(|| {
+                    clip_timestamp_millis(a, camera_offsets)
+                        .cmp(&clip_timestamp_millis(b, camera_offsets))
+                })
                 .then_with(|| compare_tie_break(a, b, seed))
         }
         SortOrder::Score => clip_quality_score(b)
             .total_cmp(&clip_quality_score(a))
             .then_with(|| decision_rank(a.decision).cmp(&decision_rank(b.decision)))
-            .then_with(|| clip_timestamp_millis(a).cmp(&clip_timestamp_millis(b)))
+            .then_with(|| {
+                clip_timestamp_millis(a, camera_offsets)
+                    .cmp(&clip_timestamp_millis(b, camera_offsets))
+            })
             .then_with(|| compare_tie_break(a, b, seed)),
     }
 }
@@ -241,15 +277,12 @@ fn fnv1a_seeded_hash(seed: u64, clip_id: &str) -> u64 {
     hash
 }
 
-/// Returns the clip's chronological timestamp in UTC milliseconds.
+/// Returns the clip's effective chronological timestamp in UTC milliseconds.
 ///
-/// Uses `metadata.creation_time` if present, otherwise falls back to
-/// `modified_unix_secs.saturating_mul(1000)`.
-fn clip_timestamp_millis(clip: &Clip) -> i64 {
-    clip.metadata
-        .as_ref()
-        .and_then(|meta| meta.creation_time)
-        .map(|dt| dt.timestamp_millis())
+/// Uses [`effective_clip_timestamp_millis`] when `metadata.creation_time` is present,
+/// otherwise falls back to `modified_unix_secs.saturating_mul(1000)`.
+fn clip_timestamp_millis(clip: &Clip, camera_offsets: &[CameraOffset]) -> i64 {
+    effective_clip_timestamp_millis(clip, camera_offsets)
         .unwrap_or_else(|| clip.modified_unix_secs.saturating_mul(1_000))
 }
 
@@ -660,5 +693,65 @@ mod tests {
             "duration=\"{}\"",
             plan.total_duration.to_fcpxml_string()
         )));
+    }
+
+    #[test]
+    fn chronological_sort_applies_camera_offsets_without_mutating_creation_time() {
+        // Phone recorded at 12:00 and 12:10; Drone recorded in UTC at 10:05 (actually 12:05).
+        let phone_1_time = utc_secs(1_700_000_000);
+        let phone_2_time = utc_secs(1_700_000_600);
+        let drone_raw_time = utc_secs(1_700_000_000 - 7_200 + 300);
+
+        let mut phone_1 = make_clip("phone_1", 5.0, 100, Some(phone_1_time));
+        if let Some(meta) = phone_1.metadata.as_mut() {
+            meta.camera_model = Some("iPhone 15".to_string());
+        }
+
+        let mut phone_2 = make_clip("phone_2", 5.0, 200, Some(phone_2_time));
+        if let Some(meta) = phone_2.metadata.as_mut() {
+            meta.camera_model = Some("iPhone 15".to_string());
+        }
+
+        let mut drone_mid = make_clip("drone_mid", 5.0, 300, Some(drone_raw_time));
+        if let Some(meta) = drone_mid.metadata.as_mut() {
+            meta.camera_model = Some("DJI Mini 4 Pro".to_string());
+        }
+
+        let mut project = ProjectFile::new("MultiCam", PathBuf::from("C:/projects/multicam"));
+        project.rules.sort_order = SortOrder::Chronological;
+        project.clips = vec![phone_2, drone_mid, phone_1];
+
+        // Without offsets, drone_mid sorts first due to its 2-hour-earlier UTC timestamp.
+        let plan_unshifted = generate_cut_plan(&project).expect("unshifted plan");
+        let ids_unshifted: Vec<&str> = plan_unshifted
+            .entries
+            .iter()
+            .map(|e| e.clip_id.as_str())
+            .collect();
+        assert_eq!(ids_unshifted, vec!["drone_mid", "phone_1", "phone_2"]);
+
+        // With +7200s offset on DJI Mini 4 Pro, drone_mid slots between phone_1 and phone_2.
+        project.camera_offsets = vec![CameraOffset {
+            camera_key: "DJI Mini 4 Pro".to_string(),
+            offset_secs: 7_200,
+        }];
+        let plan_shifted = generate_cut_plan(&project).expect("shifted plan");
+        let ids_shifted: Vec<&str> = plan_shifted
+            .entries
+            .iter()
+            .map(|e| e.clip_id.as_str())
+            .collect();
+        assert_eq!(ids_shifted, vec!["phone_1", "drone_mid", "phone_2"]);
+
+        // Verify original creation_time on drone_mid was not mutated.
+        let drone_after = project
+            .clips
+            .iter()
+            .find(|c| c.id == "drone_mid")
+            .expect("drone clip present");
+        assert_eq!(
+            drone_after.metadata.as_ref().and_then(|m| m.creation_time),
+            Some(drone_raw_time)
+        );
     }
 }

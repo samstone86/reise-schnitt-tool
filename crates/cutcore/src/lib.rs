@@ -4,6 +4,7 @@
 //! analysis, trimming, and FCPXML engines can be tested and reused independently.
 
 pub mod analysis;
+pub mod camera_sync;
 pub mod error;
 pub mod fcpxml;
 pub mod import;
@@ -16,11 +17,12 @@ pub mod thumbnails;
 pub mod time;
 pub mod url_codec;
 
+pub use camera_sync::CameraGroupSummary;
 pub use error::{CutError, Result};
 pub use models::{
-    AnalysisCacheKey, AudioNormalizationRules, AudioTrimRules, Clip, ClipAnalysis, ClipDecision,
-    CutEntry, CutPlan, CutRules, GpsCoords, ImportSource, MediaMetadata, Orientation, ProjectFile,
-    RationalTime, RejectionReason, SortOrder, TimeRange, TimeWindowMetrics, TimelineSettings,
-    TrimMode, CURRENT_SCHEMA_VERSION,
+    AnalysisCacheKey, AudioNormalizationRules, AudioTrimRules, CameraOffset, Clip, ClipAnalysis,
+    ClipDecision, CutEntry, CutPlan, CutRules, GpsCoords, ImportSource, MediaMetadata, Orientation,
+    ProjectFile, RationalTime, RejectionReason, SortOrder, TimeRange, TimeWindowMetrics,
+    TimelineSettings, TrimMode, CURRENT_SCHEMA_VERSION,
 };
 pub use pipeline::{AnalysisProgress, ProbeProgress};

@@ -3,6 +3,8 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import type {
   AppInfo,
+  CameraGroupSummary,
+  CameraOffset,
   ClipDecision,
   CutRules,
   JobProgressEvent,
@@ -227,6 +229,18 @@ export async function updateCutRulesIpc(rules: CutRules): Promise<ProjectFile> {
 export async function updateTimelineSettingsIpc(timeline: TimelineSettings): Promise<ProjectFile> {
   assertTauriRuntime();
   return invoke<ProjectFile>('update_timeline_settings', { timeline });
+}
+
+export async function getCameraSummariesIpc(): Promise<CameraGroupSummary[]> {
+  if (!isTauriRuntime()) {
+    return [];
+  }
+  return invoke<CameraGroupSummary[]>('get_camera_summaries');
+}
+
+export async function updateCameraOffsetsIpc(offsets: CameraOffset[]): Promise<ProjectFile> {
+  assertTauriRuntime();
+  return invoke<ProjectFile>('update_camera_offsets', { offsets });
 }
 
 export async function cancelCurrentJobIpc(): Promise<void> {

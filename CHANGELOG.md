@@ -14,6 +14,7 @@
 - Add custom `leonardo-dark` daisyUI v5 theme, reusable `DESIGN_SYSTEM.md`, colored semantic toggles, and custom timeline resolution inputs with presets (incl. 2.7K DJI & 9:16 portrait)
 - Replace navigation tabs with daisyUI `steps` and highlight ready next-step buttons with daisyUI `aura-dual`
 - Add Milestone 8 V2 domain models (`schema_version = 2`), V1→V2 project migration, ADRs 007–009, and early DaVinci Resolve 21 V2 FCPXML prototype & test bundle generator
+- Add Milestone 9 camera clock-offset sync (`camera_sync.rs`, full-hour suggestion, 2-clip pair alignment, Tauri IPC, `CameraSyncPanel.vue`, and offset-aware chronological sorting)
 
 ### Changed
 - Rebrand application, identifiers, icons, CI artifacts, and documentation to **Leonardo PreCut** with a new custom app logo

@@ -11,7 +11,7 @@
 
 ## Version 2
 - [x] **M8 – Schema-Migration (V1 → V2) & Früher Resolve-21-FCPXML-Test**: V2-Datenmodelle (`schema_version = 2`), abwärtskompatible V1-Migration, früher Resolve-21-Test für J/L-Cuts, Musik-Lane, Keyframes, Fades & Fallbacks.
-- [ ] **M9 – Kamera-Zeitversatz-Korrektur**: Kamera-Erkennung (Hersteller/Modell), `±HH:MM:SS`-Offset pro Projekt, Vollstunden-Vorschlag, 2-Clips-gleichzeitig-Abgleich, chronologische Sortierung.
+- [x] **M9 – Kamera-Zeitversatz-Korrektur**: Kamera-Erkennung (Hersteller/Modell), `±HH:MM:SS`-Offset pro Projekt, Vollstunden-Vorschlag, 2-Clips-gleichzeitig-Abgleich, chronologische Sortierung.
 - [ ] **M10 – LGPL-Hardware-Proxies & Audio-Peak-Arrays**: LGPL-konforme Hardware-H.264-Proxies (`h264_mf` / `h264_videotoolbox` + Software-Fallback, HDR→SDR), gecachte Audio-Peaks (~50 Peaks/s) für Clips & Musik.
 - [ ] **M11 – Canvas-Timeline & Dual-Video-Wiedergabe**: `<canvas>`-Timeline (300+ Clips, Zoom/Scroll/Playhead, Thumbnails, Audio-Peaks, Sprachmarkierung, Ducking-Kurve), Dual-`<video>` + Web Audio API, J/K/L/Leertaste.
 - [ ] **M12 – Interaktive Schnittbearbeitung & Undo/Redo**: Trim + erweiterbares Snapping, Slip, Drag-Reorder, Austauschen/Einfügen/Entfernen, Sperren + *Neu berechnen*, zentrales Command-Pattern Undo/Redo + Vitest.
