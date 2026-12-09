@@ -567,7 +567,11 @@ mod tests {
 
         let cache_file = peaks_cache_path(tmp.path(), "music-001");
         assert!(cache_file.exists());
-        let expected_path = tmp.path().join(".cutcache").join("peaks").join("music-001.json");
+        let expected_path = tmp
+            .path()
+            .join(".cutcache")
+            .join("peaks")
+            .join("music-001.json");
         assert_eq!(cache_file, expected_path);
 
         let loaded = load_cached_peaks(tmp.path(), "music-001", &key).expect("load cached peaks");
@@ -578,13 +582,19 @@ mod tests {
             file_size: key.file_size + 1,
             ..key.clone()
         };
-        assert_eq!(load_cached_peaks(tmp.path(), "music-001", &changed_size_key), None);
+        assert_eq!(
+            load_cached_peaks(tmp.path(), "music-001", &changed_size_key),
+            None
+        );
 
         let changed_mtime_key = AnalysisCacheKey {
             modified_unix_secs: key.modified_unix_secs + 60,
             ..key.clone()
         };
-        assert_eq!(load_cached_peaks(tmp.path(), "music-001", &changed_mtime_key), None);
+        assert_eq!(
+            load_cached_peaks(tmp.path(), "music-001", &changed_mtime_key),
+            None
+        );
 
         // Corrupt JSON must return None rather than panicking.
         fs::write(&cache_file, b"{corrupt json").expect("write corrupt cache");

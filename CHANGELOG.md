@@ -33,3 +33,4 @@
 - Auto-refresh stale legacy clip probe metadata (embedded SMPTE timecodes) before FCPXML export and check all stream tags for timecode
 - Use `tmcd` stream frame rate (e.g. `30000/1001` in 59.94fps DJI clips) for exact SMPTE start timecodes and prefer video stream duration over container duration to eliminate offline boundary frames in DaVinci Resolve
 - Apply `rustfmt` formatting fixes across `camera_sync.rs`, `v2_prototype.rs`, and `project_store.rs` to satisfy CI formatting checks
+- Apply `rustfmt` formatting fixes in `peaks.rs` and `proxies.rs` and document exact `rustfmt` heuristics in `AGENTS.md`

@@ -725,7 +725,10 @@ mod tests {
             assert_eq!(arg_value(&args, "-b:a"), Some("128k"));
             assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:v:0"));
             assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "0:a:0?"));
-            assert_eq!(args.last().map(String::as_str), Some(dst.to_string_lossy().as_ref()));
+            assert_eq!(
+                args.last().map(String::as_str),
+                Some(dst.to_string_lossy().as_ref())
+            );
 
             let vf = arg_value(&args, "-vf").expect("missing -vf");
             assert!(vf.contains("scale='min(960,iw)':-2"));
@@ -777,8 +780,12 @@ mod tests {
 
         let video_path = proxy_video_path(tmp.path(), &clip.id);
         let meta_path = proxy_meta_path(tmp.path(), &clip.id);
-        let expected_video = Path::new(".cutcache").join("proxies").join("cam_01_clip.mp4");
-        let expected_meta = Path::new(".cutcache").join("proxies").join("cam_01_clip.meta.json");
+        let expected_video = Path::new(".cutcache")
+            .join("proxies")
+            .join("cam_01_clip.mp4");
+        let expected_meta = Path::new(".cutcache")
+            .join("proxies")
+            .join("cam_01_clip.meta.json");
         assert!(video_path.ends_with(expected_video));
         assert!(meta_path.ends_with(expected_meta));
 
