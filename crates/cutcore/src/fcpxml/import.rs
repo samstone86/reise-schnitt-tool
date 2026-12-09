@@ -716,7 +716,7 @@ mod tests {
         assert!(xml.contains("start=\"18028/5s\""));
 
         // Round-trip import resolves relative source_bounds back to [2.0, 12.0].
-        let imported = import_fcpxml_str(&xml).expect("import");
+        let imported = import_fcpxml(&xml).expect("import");
         assert_eq!(imported.clips.len(), 1);
         let bounds = imported.clips[0].source_bounds.expect("bounds");
         assert!((bounds.start_secs - 2.0).abs() < 1e-6);
