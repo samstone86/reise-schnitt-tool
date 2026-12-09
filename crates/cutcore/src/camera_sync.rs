@@ -73,7 +73,11 @@ pub fn effective_clip_timestamp_millis(clip: &Clip, offsets: &[CameraOffset]) ->
     let creation_time = meta.creation_time?;
     let offset_secs = lookup_camera_offset_secs(meta.camera_model.as_deref(), offsets);
     let offset_millis = offset_secs.saturating_mul(1_000);
-    Some(creation_time.timestamp_millis().saturating_add(offset_millis))
+    Some(
+        creation_time
+            .timestamp_millis()
+            .saturating_add(offset_millis),
+    )
 }
 
 /// Computes the clock offset in seconds required for `target_clip` to align with `reference_clip`.
@@ -121,7 +125,10 @@ pub fn summarize_cameras(clips: &[Clip], offsets: &[CameraOffset]) -> Vec<Camera
     let mut groups: BTreeMap<String, GroupAccumulator> = BTreeMap::new();
 
     for clip in clips {
-        let camera_model = clip.metadata.as_ref().and_then(|m| m.camera_model.as_deref());
+        let camera_model = clip
+            .metadata
+            .as_ref()
+            .and_then(|m| m.camera_model.as_deref());
         let camera_key = normalize_camera_key(camera_model);
         let creation_time = clip.metadata.as_ref().and_then(|meta| meta.creation_time);
 
@@ -168,8 +175,7 @@ pub fn summarize_cameras(clips: &[Clip], offsets: &[CameraOffset]) -> Vec<Camera
     let mut summaries: Vec<CameraGroupSummary> = groups
         .iter()
         .map(|(camera_key, acc)| {
-            let current_offset_secs =
-                lookup_camera_offset_secs(Some(camera_key.as_str()), offsets);
+            let current_offset_secs = lookup_camera_offset_secs(Some(camera_key.as_str()), offsets);
             let is_reference = reference_key == Some(camera_key.as_str());
 
             let suggested_offset_secs = if is_reference {
@@ -312,7 +318,10 @@ mod tests {
         assert_eq!(normalize_camera_key(None), UNKNOWN_CAMERA_KEY);
         assert_eq!(normalize_camera_key(Some("")), UNKNOWN_CAMERA_KEY);
         assert_eq!(normalize_camera_key(Some("   \t\n  ")), UNKNOWN_CAMERA_KEY);
-        assert_eq!(normalize_camera_key(Some("  Apple iPhone 15 Pro  ")), "Apple iPhone 15 Pro");
+        assert_eq!(
+            normalize_camera_key(Some("  Apple iPhone 15 Pro  ")),
+            "Apple iPhone 15 Pro"
+        );
     }
 
     #[test]
@@ -324,15 +333,24 @@ mod tests {
             offset_secs: 7_200,
         }];
 
-        assert_eq!(lookup_camera_offset_secs(Some("DJI Mini 4 Pro"), &offsets), 7_200);
+        assert_eq!(
+            lookup_camera_offset_secs(Some("DJI Mini 4 Pro"), &offsets),
+            7_200
+        );
         assert_eq!(lookup_camera_offset_secs(Some("Other"), &offsets), 0);
 
         let effective = effective_clip_timestamp_millis(&clip, &offsets);
         assert_eq!(effective, Some((1_700_000_000 + 7_200) * 1_000));
-        assert_eq!(clip.metadata.as_ref().and_then(|m| m.creation_time), Some(original_time));
+        assert_eq!(
+            clip.metadata.as_ref().and_then(|m| m.creation_time),
+            Some(original_time)
+        );
 
         let no_time_clip = make_camera_clip("d2", Some("DJI Mini 4 Pro"), None);
-        assert_eq!(effective_clip_timestamp_millis(&no_time_clip, &offsets), None);
+        assert_eq!(
+            effective_clip_timestamp_millis(&no_time_clip, &offsets),
+            None
+        );
     }
 
     #[test]
@@ -380,7 +398,11 @@ mod tests {
             make_camera_clip("ph3", Some("iPhone"), Some(utc_secs(base + 600))), // mid = base + 300
             make_camera_clip("dr1", Some("DJI"), Some(utc_secs(base + 300 - 7_200 + 300))),
             make_camera_clip("dr2", Some("DJI"), Some(utc_secs(base + 300 - 7_200 + 300))),
-            make_camera_clip("gp1", Some("GoPro"), Some(utc_secs(base + 300 + 10_800 + 600))),
+            make_camera_clip(
+                "gp1",
+                Some("GoPro"),
+                Some(utc_secs(base + 300 + 10_800 + 600)),
+            ),
             make_camera_clip("sh1", Some("SameHour"), Some(utc_secs(base + 300 + 600))),
             make_camera_clip("tf1", Some("TooFarOff"), Some(utc_secs(base + 300 - 9_000))),
         ];
@@ -456,11 +478,20 @@ mod tests {
         let target_ahead = make_camera_clip("t_ahead", Some("GoPro"), Some(utc_secs(13_600)));
 
         // Positive offset: target is 2h behind reference.
-        assert_eq!(compute_pair_offset_secs(&ref_clip, &target_behind, 0), Some(7_200));
+        assert_eq!(
+            compute_pair_offset_secs(&ref_clip, &target_behind, 0),
+            Some(7_200)
+        );
         // Negative offset: target is 1h ahead of reference.
-        assert_eq!(compute_pair_offset_secs(&ref_clip, &target_ahead, 0), Some(-3_600));
+        assert_eq!(
+            compute_pair_offset_secs(&ref_clip, &target_ahead, 0),
+            Some(-3_600)
+        );
         // With existing reference offset (+1800s): ref effective = 11800, target = 2800 -> +9000.
-        assert_eq!(compute_pair_offset_secs(&ref_clip, &target_behind, 1_800), Some(9_000));
+        assert_eq!(
+            compute_pair_offset_secs(&ref_clip, &target_behind, 1_800),
+            Some(9_000)
+        );
 
         // Subsecond rounding to nearest second.
         let ref_sub = make_camera_clip("ref_sub", Some("Phone"), Some(utc_millis(10_000_600)));

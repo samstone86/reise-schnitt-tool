@@ -220,18 +220,14 @@ pub fn migrate_project_v1_to_v2(mut raw: serde_json::Value) -> Result<ProjectFil
             );
             Ok(project)
         }
-        Some(v) if v == u64::from(CURRENT_SCHEMA_VERSION) => {
-            serde_json::from_value(raw)
-                .map_err(|err| CutError::serialization("deserializing project v2", err))
-        }
+        Some(v) if v == u64::from(CURRENT_SCHEMA_VERSION) => serde_json::from_value(raw)
+            .map_err(|err| CutError::serialization("deserializing project v2", err)),
         Some(other) => Err(CutError::UnsupportedSchemaVersion {
             found: u32::try_from(other).unwrap_or(u32::MAX),
             supported: CURRENT_SCHEMA_VERSION,
         }),
-        None => {
-            serde_json::from_value(raw)
-                .map_err(|err| CutError::serialization("reading project schemaVersion", err))
-        }
+        None => serde_json::from_value(raw)
+            .map_err(|err| CutError::serialization("reading project schemaVersion", err)),
     }
 }
 

@@ -96,7 +96,12 @@ fn generate_v2_fcpxml(
 
     let asset_ids = ["r2", "r3", "r4"];
     for idx in 0..3 {
-        write_video_asset_resource(&mut writer, asset_ids[idx], &clip_names[idx], &clip_urls[idx])?;
+        write_video_asset_resource(
+            &mut writer,
+            asset_ids[idx],
+            &clip_names[idx],
+            &clip_urls[idx],
+        )?;
     }
     write_audio_asset_resource(&mut writer, "r5", &music_name, &music_url)?;
 
@@ -187,7 +192,12 @@ fn generate_v2_fcpxml(
         }
     }
 
-    write_marker(&mut writer, "7/2s", FRAME_DURATION, "Ducking Start (-18 dB)")?;
+    write_marker(
+        &mut writer,
+        "7/2s",
+        FRAME_DURATION,
+        "Ducking Start (-18 dB)",
+    )?;
     write_event(&mut writer, Event::End(BytesEnd::new("asset-clip")))?;
 
     // Clip 2 (4..8s, source 1..5s) — video-only on primary spine.
@@ -596,9 +606,8 @@ mod tests {
         assert!(xml.contains(
             "<marker start=\"7/2s\" duration=\"1/25s\" value=\"Ducking Start (-18 dB)\"/>"
         ));
-        assert!(xml.contains(
-            "<marker start=\"3/2s\" duration=\"1/25s\" value=\"Ducking End (-6 dB)\"/>"
-        ));
+        assert!(xml
+            .contains("<marker start=\"3/2s\" duration=\"1/25s\" value=\"Ducking End (-6 dB)\"/>"));
     }
 
     #[test]
