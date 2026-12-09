@@ -11,6 +11,7 @@
 - Polish Milestone 6 Vue + daisyUI UI across all 4 views with global status/cancel UX, sidecar warning, search, validation, and LGPL notice
 - Add Milestone 7 LGPL FFmpeg sidecar scripts, GitHub Actions CI/build workflow, README, and third-party license notices
 - Add automatic build version bumping (`scripts/bump-version.mjs`) in GitHub Actions before desktop bundling
+- Add custom `leonardo-dark` daisyUI v5 theme, reusable `DESIGN_SYSTEM.md`, colored semantic toggles, and custom timeline resolution inputs with presets (incl. 2.7K DJI & 9:16 portrait)
 
 ### Changed
 - Rebrand application, identifiers, icons, CI artifacts, and documentation to **Leonardo PreCut** with a new custom app logo

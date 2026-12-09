@@ -54,7 +54,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div data-theme="dark" class="flex min-h-screen flex-col bg-base-100 text-base-content">
+  <div data-theme="leonardo-dark" class="flex min-h-screen flex-col bg-base-100 text-base-content">
     <!-- Header -->
     <header class="navbar border-b border-base-300 bg-base-200 px-4">
       <div class="navbar-start gap-3">

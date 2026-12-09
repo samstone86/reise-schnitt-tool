@@ -8,12 +8,24 @@ import {
   type TimelineSettings,
 } from '@/types/project';
 
+const RESOLUTION_PRESETS = [
+  { value: '3840x2160', label: '3840 × 2160 (4K UHD 16:9)' },
+  { value: '2688x1512', label: '2688 × 1512 (2.7K DJI 16:9)' },
+  { value: '2560x1440', label: '2560 × 1440 (QHD 16:9)' },
+  { value: '1920x1080', label: '1920 × 1080 (Full HD 16:9)' },
+  { value: '1080x1920', label: '1080 × 1920 (Full HD 9:16 Hochformat)' },
+  { value: '2160x3840', label: '2160 × 3840 (4K 9:16 Hochformat)' },
+] as const;
+
+const KNOWN_RESOLUTIONS = new Set<string>(RESOLUTION_PRESETS.map((preset) => preset.value));
+
 const store = useProjectStore();
 
 const rulesForm = reactive<CutRules>(createDefaultCutRules());
 const timelineForm = reactive<TimelineSettings>(createDefaultTimelineSettings());
 const unlimitedMaxLength = ref(false);
 const maxLengthInput = ref(15);
+const isCustomResolution = ref(false);
 
 function syncFromStore(): void {
   const srcRules = store.project?.rules ?? createDefaultCutRules();
@@ -36,6 +48,7 @@ function syncFromStore(): void {
   timelineForm.width = srcTimeline.width;
   timelineForm.height = srcTimeline.height;
   timelineForm.fcpxmlVersion = srcTimeline.fcpxmlVersion;
+  isCustomResolution.value = !KNOWN_RESOLUTIONS.has(`${srcTimeline.width}x${srcTimeline.height}`);
 }
 
 watch(
@@ -48,15 +61,37 @@ watch(
 
 const resolutionPreset = computed({
   get(): string {
-    return `${timelineForm.width}x${timelineForm.height}`;
+    const key = `${timelineForm.width}x${timelineForm.height}`;
+    if (isCustomResolution.value || !KNOWN_RESOLUTIONS.has(key)) {
+      return 'custom';
+    }
+    return key;
   },
   set(value: string): void {
+    if (value === 'custom') {
+      isCustomResolution.value = true;
+      return;
+    }
     const [w, h] = value.split('x').map((part) => Number.parseInt(part, 10));
     if (Number.isFinite(w) && Number.isFinite(h) && w && h) {
+      isCustomResolution.value = false;
       timelineForm.width = w;
       timelineForm.height = h;
     }
   },
+});
+
+const hasResolutionValidationError = computed(() => {
+  const w = Number(timelineForm.width);
+  const h = Number(timelineForm.height);
+  return !Number.isInteger(w) || !Number.isInteger(h) || w < 16 || h < 16 || w > 15360 || h > 15360;
+});
+
+const hasOddResolutionWarning = computed(() => {
+  if (hasResolutionValidationError.value) {
+    return false;
+  }
+  return Number(timelineForm.width) % 2 !== 0 || Number(timelineForm.height) % 2 !== 0;
 });
 
 const fpsPreset = computed({
@@ -157,7 +192,7 @@ async function saveSettings(): Promise<boolean> {
 }
 
 async function handleSave(): Promise<void> {
-  if (hasLengthValidationError.value) {
+  if (hasLengthValidationError.value || hasResolutionValidationError.value) {
     return;
   }
   store.clearStatus();
@@ -168,7 +203,7 @@ async function handleSave(): Promise<void> {
 }
 
 async function handleGenerateCutPlan(): Promise<void> {
-  if (hasLengthValidationError.value) {
+  if (hasLengthValidationError.value || hasResolutionValidationError.value) {
     return;
   }
   store.clearStatus();
@@ -241,7 +276,7 @@ async function handleGenerateCutPlan(): Promise<void> {
                 <input
                   v-model="unlimitedMaxLength"
                   type="checkbox"
-                  class="toggle toggle-sm"
+                  class="toggle toggle-sm toggle-primary"
                   :disabled="store.isBusy"
                 />
                 <span>Unbegrenzt</span>
@@ -297,7 +332,7 @@ async function handleGenerateCutPlan(): Promise<void> {
               <input
                 v-model="rulesForm.audioTrim.enabled"
                 type="checkbox"
-                class="toggle"
+                class="toggle toggle-primary"
                 :disabled="store.isBusy"
               />
             </label>
@@ -307,7 +342,7 @@ async function handleGenerateCutPlan(): Promise<void> {
               <input
                 v-model="rulesForm.audioTrim.protectSpeech"
                 type="checkbox"
-                class="toggle"
+                class="toggle toggle-accent"
                 :disabled="store.isBusy || !rulesForm.audioTrim.enabled"
               />
             </label>
@@ -317,7 +352,7 @@ async function handleGenerateCutPlan(): Promise<void> {
               <input
                 v-model="rulesForm.audioTrim.removeEndClicks"
                 type="checkbox"
-                class="toggle"
+                class="toggle toggle-accent"
                 :disabled="store.isBusy || !rulesForm.audioTrim.enabled"
               />
             </label>
@@ -363,7 +398,7 @@ async function handleGenerateCutPlan(): Promise<void> {
               <input
                 v-model="rulesForm.audioNormalization.enabled"
                 type="checkbox"
-                class="toggle"
+                class="toggle toggle-primary"
                 :disabled="store.isBusy"
               />
             </label>
@@ -409,25 +444,63 @@ async function handleGenerateCutPlan(): Promise<void> {
       <div class="card-body">
         <h2 class="card-title">Timeline- &amp; FCPXML-Einstellungen</h2>
         <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <fieldset class="fieldset">
+          <fieldset class="fieldset min-w-0">
             <legend class="fieldset-legend">Timeline-FPS</legend>
             <select v-model="fpsPreset" class="select w-full" :disabled="store.isBusy">
+              <option value="24000/1001">23,976 fps</option>
               <option value="24/1">24 fps</option>
               <option value="25/1">25 fps (PAL / EU)</option>
               <option value="30000/1001">29,97 fps</option>
               <option value="30/1">30 fps</option>
               <option value="50/1">50 fps</option>
+              <option value="60000/1001">59,94 fps</option>
               <option value="60/1">60 fps</option>
             </select>
           </fieldset>
 
-          <fieldset class="fieldset">
+          <fieldset class="fieldset min-w-0">
             <legend class="fieldset-legend">Auflösung</legend>
             <select v-model="resolutionPreset" class="select w-full" :disabled="store.isBusy">
-              <option value="3840x2160">3840 × 2160 (4K UHD)</option>
-              <option value="1920x1080">1920 × 1080 (Full HD)</option>
-              <option value="2560x1440">2560 × 1440 (QHD)</option>
+              <option
+                v-for="preset in RESOLUTION_PRESETS"
+                :key="preset.value"
+                :value="preset.value"
+              >
+                {{ preset.label }}
+              </option>
+              <option value="custom">Benutzerdefiniert…</option>
             </select>
+
+            <div v-if="isCustomResolution" class="mt-2 grid grid-cols-2 gap-2">
+              <div>
+                <label class="mb-1 block text-xs text-base-content/70">Breite (px)</label>
+                <input
+                  v-model.number="timelineForm.width"
+                  type="number"
+                  min="16"
+                  max="15360"
+                  step="2"
+                  class="input input-sm w-full"
+                  :disabled="store.isBusy"
+                />
+              </div>
+              <div>
+                <label class="mb-1 block text-xs text-base-content/70">Höhe (px)</label>
+                <input
+                  v-model.number="timelineForm.height"
+                  type="number"
+                  min="16"
+                  max="15360"
+                  step="2"
+                  class="input input-sm w-full"
+                  :disabled="store.isBusy"
+                />
+              </div>
+            </div>
+
+            <p v-if="hasOddResolutionWarning" class="mt-1 text-xs text-warning">
+              Für optimale Codec-Kompatibilität werden gerade Pixelwerte empfohlen.
+            </p>
           </fieldset>
 
           <fieldset class="fieldset">
@@ -442,6 +515,17 @@ async function handleGenerateCutPlan(): Promise<void> {
               <option value="1.11">FCPXML 1.11</option>
             </select>
           </fieldset>
+        </div>
+
+        <div
+          v-if="hasResolutionValidationError"
+          role="alert"
+          class="alert alert-warning alert-soft mt-3"
+        >
+          <span>
+            Bitte geben Sie gültige ganzzahlige Pixelwerte zwischen 16 und 15360 für Breite und Höhe
+            ein.
+          </span>
         </div>
 
         <div class="card-actions flex-wrap items-center justify-between gap-2 pt-4">
@@ -476,7 +560,12 @@ async function handleGenerateCutPlan(): Promise<void> {
             <button
               type="button"
               class="btn btn-secondary"
-              :disabled="!store.hasProject || store.isBusy || hasLengthValidationError"
+              :disabled="
+                !store.hasProject ||
+                store.isBusy ||
+                hasLengthValidationError ||
+                hasResolutionValidationError
+              "
               @click="handleGenerateCutPlan"
             >
               Schnittplan berechnen
@@ -484,7 +573,12 @@ async function handleGenerateCutPlan(): Promise<void> {
             <button
               type="submit"
               class="btn btn-primary"
-              :disabled="!store.hasProject || store.isBusy || hasLengthValidationError"
+              :disabled="
+                !store.hasProject ||
+                store.isBusy ||
+                hasLengthValidationError ||
+                hasResolutionValidationError
+              "
             >
               Regeln &amp; Timeline speichern
             </button>

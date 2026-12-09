@@ -1,2 +1,48 @@
 @import 'tailwindcss';
-@plugin 'daisyui';
+@plugin 'daisyui' {
+  themes: false;
+}
+@plugin 'daisyui/theme' {
+  name: 'leonardo-dark';
+  default: true;
+  prefersdark: true;
+  color-scheme: dark;
+
+  --color-base-100: oklch(17% 0.018 255);
+  --color-base-200: oklch(21% 0.02 255);
+  --color-base-300: oklch(27% 0.022 255);
+  --color-base-content: oklch(93% 0.01 250);
+
+  --color-primary: oklch(72% 0.14 195);
+  --color-primary-content: oklch(16% 0.02 210);
+
+  --color-secondary: oklch(68% 0.12 225);
+  --color-secondary-content: oklch(16% 0.02 230);
+
+  --color-accent: oklch(78% 0.16 78);
+  --color-accent-content: oklch(18% 0.03 70);
+
+  --color-neutral: oklch(28% 0.02 255);
+  --color-neutral-content: oklch(92% 0.01 250);
+
+  --color-info: oklch(72% 0.14 235);
+  --color-info-content: oklch(16% 0.02 235);
+
+  --color-success: oklch(72% 0.16 155);
+  --color-success-content: oklch(16% 0.03 155);
+
+  --color-warning: oklch(80% 0.16 82);
+  --color-warning-content: oklch(18% 0.03 75);
+
+  --color-error: oklch(65% 0.21 25);
+  --color-error-content: oklch(97% 0.01 20);
+
+  --radius-selector: 1rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 1;
+  --noise: 0;
+}
