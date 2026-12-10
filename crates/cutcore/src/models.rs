@@ -765,7 +765,7 @@ pub struct CutEntry {
     /// Whether this entry is locked against planner recalculation (V2).
     #[serde(default)]
     pub locked: bool,
-    /// Optional per-entry J-cut offset in frames (negative = audio enters early) (V2).
+    /// Optional per-entry J-cut pre-lap magnitude in frames (positive = audio enters early) (V2).
     #[serde(default)]
     pub j_cut_frames: Option<i32>,
     /// Optional per-entry L-cut offset in frames (positive = audio trails past cut) (V2).

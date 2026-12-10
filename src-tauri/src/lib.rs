@@ -1053,6 +1053,7 @@ async fn import_music_files(
     }
 
     if added_count > 0 {
+        project.rules.music.enabled = true;
         project_store::save_project(project).map_err(|err| {
             error!(
                 error = %err,
@@ -1068,6 +1069,47 @@ async fn import_music_files(
         added_tracks = added_count,
         total_tracks = project.music_tracks.len(),
         "Completed music import"
+    );
+
+    Ok(project.clone())
+}
+
+/// Replaces the active project's music track list (e.g. after reordering, volume adjustment,
+/// or removal), persists the project, and returns the updated state.
+#[tauri::command]
+async fn update_music_tracks(
+    mut music_tracks: Vec<MusicTrack>,
+    state: State<'_, AppState>,
+) -> Result<ProjectFile, String> {
+    let mut guard = state.project.lock().await;
+    let Some(project) = guard.as_mut() else {
+        return Err(NO_PROJECT_ERROR.to_string());
+    };
+
+    for track in &mut music_tracks {
+        let track_id = track.id.trim();
+        if track_id.is_empty() {
+            return Err("Jeder Musik-Track benötigt eine gültige ID.".to_string());
+        }
+        if !track.duration_secs.is_finite() || track.duration_secs < 0.0 {
+            return Err(format!("Ungültige Dauer für Musik-Track '{track_id}'."));
+        }
+        if !track.gain_db.is_finite() {
+            return Err(format!("Ungültige Lautstärke für Musik-Track '{track_id}'."));
+        }
+        track.gain_db = track.gain_db.clamp(-60.0, 12.0);
+    }
+
+    project.music_tracks = music_tracks;
+    project_store::save_project(project).map_err(|err| {
+        error!(error = %err, "Failed to save updated music tracks");
+        format!("Musik-Tracks konnten nicht gespeichert werden: {err}")
+    })?;
+
+    info!(
+        name = %project.name,
+        total_tracks = project.music_tracks.len(),
+        "Updated music tracks"
     );
 
     Ok(project.clone())
@@ -1549,6 +1591,7 @@ pub fn run() {
             generate_proxies,
             get_clip_peaks,
             import_music_files,
+            update_music_tracks,
             set_clip_decision,
             generate_cut_plan,
             save_cut_plan,

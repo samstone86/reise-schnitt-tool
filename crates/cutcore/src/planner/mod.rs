@@ -4,6 +4,7 @@
 //! ([`trim`]), per-clip O-Ton loudness normalization ([`normalize`]), and exact rational
 //! timeline offset accumulation ([`RationalTime`]).
 
+pub mod audio_mix;
 pub mod normalize;
 pub mod trim;
 pub mod variety;
@@ -20,6 +21,10 @@ use crate::models::{
     SortOrder, TimeRange, TimelineSettings,
 };
 
+pub use audio_mix::{
+    apply_jl_cuts_and_fades, compute_audio_mix_plan, plan_music_sequence, AudioMixPlan, DuckMarker,
+    MusicDuckSegment, MusicPlacement, VolumeKeyframe,
+};
 pub use normalize::compute_clip_gain_db;
 pub use trim::{best_window, effective_source_bounds, select_clip_trim, TrimSelection};
 pub use variety::{
@@ -77,6 +82,19 @@ pub fn generate_cut_plan_from_parts(
 ///    `rules.min_clip_duration_secs`, computes optional O-Ton gain via [`compute_clip_gain_db`],
 ///    and accumulates exact [`RationalTime`] timeline offsets with zero cumulative drift.
 pub fn generate_cut_plan_from_parts_with_offsets(
+    clips: &[Clip],
+    rules: &CutRules,
+    timeline: &TimelineSettings,
+    camera_offsets: &[CameraOffset],
+) -> Result<CutPlan> {
+    let mut plan = generate_cut_plan_inner(clips, rules, timeline, camera_offsets)?;
+    apply_jl_cuts_and_fades(&mut plan.entries, clips, rules, timeline);
+    Ok(plan)
+}
+
+/// Core cut-plan builder shared by fresh planning and lock-preserving recalculation
+/// (before applying J/L-cut and anti-click fade passes).
+fn generate_cut_plan_inner(
     clips: &[Clip],
     rules: &CutRules,
     timeline: &TimelineSettings,
@@ -244,12 +262,7 @@ pub fn recalculate_preserving_locked(
         .cloned()
         .collect();
 
-    let unlocked_plan = generate_cut_plan_from_parts_with_offsets(
-        &unlocked_clips,
-        rules,
-        timeline,
-        camera_offsets,
-    )?;
+    let unlocked_plan = generate_cut_plan_inner(&unlocked_clips, rules, timeline, camera_offsets)?;
 
     let total_len = locked_entries.len() + unlocked_plan.entries.len();
     let mut slots: Vec<Option<CutEntry>> = vec![None; total_len];
@@ -277,6 +290,8 @@ pub fn recalculate_preserving_locked(
         running_offset = running_offset.add(entry.duration)?;
         entries.push(entry);
     }
+
+    apply_jl_cuts_and_fades(&mut entries, clips, rules, timeline);
 
     let included_clip_ids: HashSet<&str> = entries.iter().map(|e| e.clip_id.as_str()).collect();
     let mut excluded_clip_ids = unlocked_plan.excluded_clip_ids;

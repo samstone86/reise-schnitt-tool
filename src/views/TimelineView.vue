@@ -57,6 +57,10 @@ interface AlternativeCandidate {
 }
 
 const VARIETY_CAMERA_BONUS = 0.15;
+const MIN_MUSIC_GAIN_DB = -24;
+const MAX_MUSIC_GAIN_DB = 12;
+const MIN_JL_CUT_FRAMES = 0;
+const MAX_JL_CUT_FRAMES = 60;
 
 const store = useProjectStore();
 const history = useTimelineHistoryStore();
@@ -127,6 +131,33 @@ const selectedEntry = computed<CutEntry | null>(() => {
 });
 
 const isSelectedLocked = computed(() => Boolean(selectedEntry.value?.locked));
+
+const selectedJCutFrames = computed<number>(() => selectedEntry.value?.jCutFrames ?? 0);
+const selectedLCutFrames = computed<number>(() => selectedEntry.value?.lCutFrames ?? 0);
+
+const musicStatusBadge = computed<{ label: string; badgeClass: string } | null>(() => {
+  const rules = musicRules.value;
+  if (!rules) {
+    return null;
+  }
+  if (!rules.enabled) {
+    return {
+      label: 'Musik deaktiviert',
+      badgeClass: 'badge-soft badge-warning',
+    };
+  }
+  if (rules.duckingEnabled) {
+    const duckAbs = Math.abs(Math.round(rules.duckDb * 10) / 10);
+    return {
+      label: `Ducking aktiv (-${duckAbs} dB)`,
+      badgeClass: 'badge-soft badge-info',
+    };
+  }
+  return {
+    label: 'Ducking aus',
+    badgeClass: 'badge-ghost',
+  };
+});
 
 const undoTooltip = computed(() =>
   history.lastUndoLabel ? `${history.lastUndoLabel} (Strg+Z)` : 'Rückgängig (Strg+Z)',
@@ -267,6 +298,16 @@ function formatShortDuration(secs: number): string {
   return `${minutes}:${pad2(seconds)}`;
 }
 
+function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function formatGainDb(gainDb: number): string {
+  const safe = Number.isFinite(gainDb) ? Math.round(gainDb * 10) / 10 : 0;
+  const sign = safe > 0 ? '+' : '';
+  return `${sign}${safe.toFixed(1)} dB`;
+}
+
 const currentTimecode = computed(() =>
   formatTimecode(playbackState.value.currentTimeSecs, timelineFps.value),
 );
@@ -288,6 +329,60 @@ async function handleAddMusic(): Promise<void> {
   } catch (err) {
     store.setError(formatIpcError(err));
   }
+}
+
+async function handleMusicTrackGainChange(trackId: string, gainDb: number): Promise<void> {
+  if (!Number.isFinite(gainDb)) {
+    return;
+  }
+  const clamped = Math.round(clampNumber(gainDb, MIN_MUSIC_GAIN_DB, MAX_MUSIC_GAIN_DB) * 2) / 2;
+  const current = musicTracks.value.find((track) => track.id === trackId);
+  if (!current || current.gainDb === clamped) {
+    return;
+  }
+  const nextTracks = musicTracks.value.map((track) =>
+    track.id === trackId ? { ...track, gainDb: clamped } : { ...track },
+  );
+  await store.updateMusicTracks(nextTracks);
+}
+
+function onMusicGainInputChange(trackId: string, event: Event): void {
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement)) {
+    return;
+  }
+  const parsed = Number.parseFloat(target.value);
+  if (!Number.isFinite(parsed)) {
+    const existing = musicTracks.value.find((track) => track.id === trackId);
+    target.value = String(existing?.gainDb ?? 0);
+    return;
+  }
+  const clamped = Math.round(clampNumber(parsed, MIN_MUSIC_GAIN_DB, MAX_MUSIC_GAIN_DB) * 2) / 2;
+  target.value = String(clamped);
+  void handleMusicTrackGainChange(trackId, clamped);
+}
+
+async function handleMoveMusicTrack(index: number, direction: -1 | 1): Promise<void> {
+  const targetIndex = index + direction;
+  if (targetIndex < 0 || targetIndex >= musicTracks.value.length) {
+    return;
+  }
+  const nextTracks = musicTracks.value.map((track) => ({ ...track }));
+  const current = nextTracks[index];
+  const target = nextTracks[targetIndex];
+  if (!current || !target) {
+    return;
+  }
+  nextTracks[index] = target;
+  nextTracks[targetIndex] = current;
+  await store.updateMusicTracks(nextTracks);
+}
+
+async function handleRemoveMusicTrack(trackId: string): Promise<void> {
+  const nextTracks = musicTracks.value
+    .filter((track) => track.id !== trackId)
+    .map((track) => ({ ...track }));
+  await store.updateMusicTracks(nextTracks);
 }
 
 function handleSeek(timeSecs: number): void {
@@ -345,6 +440,53 @@ function handleAdjustJlCut(payload: AdjustJlCutPayload): void {
   history.execute(
     createAdjustJlCutCommand(payload.entryIndex, payload.jCutFrames, payload.lCutFrames),
   );
+}
+
+function commitSelectedJlCut(nextJFrames: number, nextLFrames: number): void {
+  const idx = selectedEntryIndex.value;
+  if (idx === null || !selectedEntry.value) {
+    return;
+  }
+  const clampedJ = Math.round(clampNumber(nextJFrames, MIN_JL_CUT_FRAMES, MAX_JL_CUT_FRAMES));
+  const clampedL = Math.round(clampNumber(nextLFrames, MIN_JL_CUT_FRAMES, MAX_JL_CUT_FRAMES));
+  if (clampedJ === selectedJCutFrames.value && clampedL === selectedLCutFrames.value) {
+    return;
+  }
+  handleAdjustJlCut({
+    entryIndex: idx,
+    jCutFrames: clampedJ,
+    lCutFrames: clampedL,
+  });
+}
+
+function onSelectedJCutChange(event: Event): void {
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement)) {
+    return;
+  }
+  const parsed = Number.parseInt(target.value, 10);
+  if (!Number.isFinite(parsed)) {
+    target.value = String(selectedJCutFrames.value);
+    return;
+  }
+  const clamped = Math.round(clampNumber(parsed, MIN_JL_CUT_FRAMES, MAX_JL_CUT_FRAMES));
+  target.value = String(clamped);
+  commitSelectedJlCut(clamped, selectedLCutFrames.value);
+}
+
+function onSelectedLCutChange(event: Event): void {
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement)) {
+    return;
+  }
+  const parsed = Number.parseInt(target.value, 10);
+  if (!Number.isFinite(parsed)) {
+    target.value = String(selectedLCutFrames.value);
+    return;
+  }
+  const clamped = Math.round(clampNumber(parsed, MIN_JL_CUT_FRAMES, MAX_JL_CUT_FRAMES));
+  target.value = String(clamped);
+  commitSelectedJlCut(selectedJCutFrames.value, clamped);
 }
 
 function handleToggleLockSelected(): void {
@@ -611,19 +753,107 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <div v-if="musicTracks.length > 0" class="flex flex-wrap items-center gap-2 pt-1">
-            <span class="text-xs font-medium text-base-content/70">Musikspur:</span>
-            <span
-              v-for="track in musicTracks"
-              :key="track.id"
-              class="badge badge-soft badge-accent badge-sm gap-1.5"
-              :title="track.sourcePath"
-            >
-              <span class="max-w-48 truncate">{{ extractFileName(track.sourcePath) }}</span>
-              <span class="font-mono text-[11px] opacity-80 tabular-nums">
-                {{ formatShortDuration(track.durationSecs) }}
-              </span>
-            </span>
+          <div
+            v-if="musicTracks.length > 0"
+            class="rounded-box border border-base-300 bg-base-100 p-2.5"
+          >
+            <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-xs font-semibold text-base-content">
+                  Musikspur ({{ musicTracks.length }})
+                </span>
+                <span
+                  v-if="musicStatusBadge"
+                  class="badge badge-sm tabular-nums"
+                  :class="musicStatusBadge.badgeClass"
+                >
+                  {{ musicStatusBadge.label }}
+                </span>
+              </div>
+              <button
+                type="button"
+                class="btn btn-xs btn-ghost"
+                @click="store.setActiveTab('rules')"
+              >
+                Regeln
+              </button>
+            </div>
+
+            <ul class="flex flex-col gap-1.5" aria-label="Musik-Tracks">
+              <li
+                v-for="(track, index) in musicTracks"
+                :key="track.id"
+                class="flex flex-wrap items-center justify-between gap-2 rounded-field border border-base-300 bg-base-200 px-2.5 py-1.5"
+              >
+                <div class="flex min-w-0 flex-1 items-center gap-2">
+                  <span class="font-mono text-xs text-base-content/55 tabular-nums">
+                    {{ index + 1 }}.
+                  </span>
+                  <span
+                    class="truncate text-xs font-medium text-base-content"
+                    :title="track.sourcePath"
+                  >
+                    {{ extractFileName(track.sourcePath) }}
+                  </span>
+                  <span class="shrink-0 font-mono text-xs text-base-content/70 tabular-nums">
+                    {{ formatShortDuration(track.durationSecs) }}
+                  </span>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                  <label class="flex items-center gap-1.5 text-xs text-base-content/75">
+                    <span class="font-mono text-xs text-accent tabular-nums">
+                      {{ formatGainDb(track.gainDb) }}
+                    </span>
+                    <input
+                      type="number"
+                      :min="MIN_MUSIC_GAIN_DB"
+                      :max="MAX_MUSIC_GAIN_DB"
+                      step="0.5"
+                      class="input input-xs w-18 text-right font-mono tabular-nums"
+                      :value="track.gainDb"
+                      :disabled="store.isBusy"
+                      :aria-label="`Pegel in dB für ${extractFileName(track.sourcePath)}`"
+                      @change="onMusicGainInputChange(track.id, $event)"
+                    />
+                  </label>
+
+                  <div class="join">
+                    <button
+                      type="button"
+                      class="btn btn-xs btn-ghost join-item border border-base-300"
+                      :disabled="index === 0 || store.isBusy"
+                      title="Track nach oben verschieben"
+                      :aria-label="`${extractFileName(track.sourcePath)} nach oben verschieben`"
+                      @click="handleMoveMusicTrack(index, -1)"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-xs btn-ghost join-item border border-base-300"
+                      :disabled="index === musicTracks.length - 1 || store.isBusy"
+                      title="Track nach unten verschieben"
+                      :aria-label="`${extractFileName(track.sourcePath)} nach unten verschieben`"
+                      @click="handleMoveMusicTrack(index, 1)"
+                    >
+                      ↓
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    class="btn btn-xs btn-ghost text-error"
+                    :disabled="store.isBusy"
+                    title="Track entfernen"
+                    :aria-label="`${extractFileName(track.sourcePath)} entfernen`"
+                    @click="handleRemoveMusicTrack(track.id)"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </li>
+            </ul>
           </div>
         </div>
       </section>
@@ -838,6 +1068,43 @@ onUnmounted(() => {
               >
                 <span class="truncate">{{ selectedEntry.skipOrMoveReason }}</span>
               </span>
+
+              <!-- J/L-Cut Quick-Editor für ausgewählten Clip -->
+              <div
+                v-if="selectedEntry !== null"
+                class="flex flex-wrap items-center gap-2 rounded-field border border-base-300 bg-base-100 px-2 py-0.5"
+                role="group"
+                aria-label="J/L-Cut Frames für ausgewählten Clip"
+              >
+                <label class="flex items-center gap-1 text-xs text-base-content/75">
+                  <span class="whitespace-nowrap">J-Cut (Fr.)</span>
+                  <input
+                    type="number"
+                    :min="MIN_JL_CUT_FRAMES"
+                    :max="MAX_JL_CUT_FRAMES"
+                    step="1"
+                    class="input input-xs w-14 text-right font-mono tabular-nums"
+                    :value="selectedJCutFrames"
+                    :disabled="store.isBusy"
+                    aria-label="J-Cut Frames"
+                    @change="onSelectedJCutChange"
+                  />
+                </label>
+                <label class="flex items-center gap-1 text-xs text-base-content/75">
+                  <span class="whitespace-nowrap">L-Cut (Fr.)</span>
+                  <input
+                    type="number"
+                    :min="MIN_JL_CUT_FRAMES"
+                    :max="MAX_JL_CUT_FRAMES"
+                    step="1"
+                    class="input input-xs w-14 text-right font-mono tabular-nums"
+                    :value="selectedLCutFrames"
+                    :disabled="store.isBusy"
+                    aria-label="L-Cut Frames"
+                    @change="onSelectedLCutChange"
+                  />
+                </label>
+              </div>
 
               <!-- Ausgewählter Clip: Sperren, Alternativen, Entfernen -->
               <button

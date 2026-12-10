@@ -11,6 +11,7 @@ import type {
   CutPlan,
   CutRules,
   JobProgressEvent,
+  MusicTrack,
   ProjectFile,
   ProxyGenerationResult,
   TimelineSettings,
@@ -42,6 +43,7 @@ import {
   setClipDecisionIpc,
   updateCameraOffsetsIpc,
   updateCutRulesIpc,
+  updateMusicTracks as updateMusicTracksIpc,
   updateTimelineSettingsIpc,
 } from '@/services/tauri';
 
@@ -512,6 +514,21 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  async function updateMusicTracks(musicTracks: MusicTrack[]): Promise<void> {
+    clearError();
+    isBusy.value = true;
+    busyLabel.value = 'Musik-Tracks werden gespeichert…';
+    try {
+      const updated = await updateMusicTracksIpc(musicTracks);
+      project.value = updated;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+    } finally {
+      busyLabel.value = null;
+      isBusy.value = false;
+    }
+  }
+
   function getProxyPathForClip(clipId: string): string | null {
     return proxyPathsByClipId.value[clipId] ?? null;
   }
@@ -676,6 +693,7 @@ export const useProjectStore = defineStore('project', () => {
     generateProxies,
     loadAudioPeaks,
     importMusicFiles,
+    updateMusicTracks,
     getProxyPathForClip,
     setClipDecision,
     generateCutPlan,

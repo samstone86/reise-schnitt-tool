@@ -6,6 +6,8 @@ import {
   createDefaultTimelineSettings,
   VARIETY_PRESET_DEFAULTS,
   type CutRules,
+  type JlCutRules,
+  type MusicRules,
   type TimelineSettings,
   type VarietyPreset,
   type VarietyRules,
@@ -30,13 +32,40 @@ const VARIETY_PRESET_OPTIONS: ReadonlyArray<{ id: VarietyPreset; label: string }
 
 const store = useProjectStore();
 
-type RulesFormState = CutRules & { variety: VarietyRules };
+type RulesFormState = CutRules & {
+  variety: VarietyRules;
+  jlCuts: JlCutRules;
+  music: MusicRules;
+};
+
+const DEFAULT_CUT_RULES = createDefaultCutRules();
+const DEFAULT_JL_CUTS: JlCutRules = DEFAULT_CUT_RULES.jlCuts ?? {
+  enabled: false,
+  defaultJFrames: 10,
+  defaultLFrames: 10,
+  fadeFrames: 3,
+};
+const DEFAULT_MUSIC_RULES: MusicRules = DEFAULT_CUT_RULES.music ?? {
+  enabled: false,
+  fadeInSecs: 1.5,
+  fadeOutSecs: 2.0,
+  crossfadeSecs: 2.0,
+  duckingEnabled: true,
+  duckDb: -18.0,
+  duckLeadInSecs: 0.3,
+  duckHoldOutSecs: 0.5,
+  duckRampSecs: 0.3,
+  gapBridgeSecs: 1.5,
+  nonSpeechClipGainDb: -6.0,
+};
 
 function createInitialRulesForm(): RulesFormState {
   const defaults = createDefaultCutRules();
   return {
     ...defaults,
     variety: { ...(defaults.variety ?? VARIETY_PRESET_DEFAULTS.balanced) },
+    jlCuts: { ...(defaults.jlCuts ?? DEFAULT_JL_CUTS) },
+    music: { ...(defaults.music ?? DEFAULT_MUSIC_RULES) },
   };
 }
 
@@ -59,6 +88,8 @@ function syncFromStore(): void {
   rulesForm.audioTrim = { ...srcRules.audioTrim };
   rulesForm.audioNormalization = { ...srcRules.audioNormalization };
   rulesForm.variety = { ...(srcRules.variety ?? VARIETY_PRESET_DEFAULTS.balanced) };
+  rulesForm.jlCuts = { ...(srcRules.jlCuts ?? DEFAULT_JL_CUTS) };
+  rulesForm.music = { ...(srcRules.music ?? DEFAULT_MUSIC_RULES) };
 
   unlimitedMaxLength.value = srcRules.maxClipDurationSecs === null;
   maxLengthInput.value = srcRules.maxClipDurationSecs ?? 15;
@@ -157,6 +188,8 @@ const hasUnsavedChanges = computed(() => {
 
   const srcRules = project.rules;
   const srcVariety = srcRules.variety ?? VARIETY_PRESET_DEFAULTS.balanced;
+  const srcJlCuts = srcRules.jlCuts ?? DEFAULT_JL_CUTS;
+  const srcMusic = srcRules.music ?? DEFAULT_MUSIC_RULES;
   const srcTimeline = project.timeline;
   const effectiveMaxLength = unlimitedMaxLength.value ? null : Number(maxLengthInput.value);
 
@@ -183,6 +216,21 @@ const hasUnsavedChanges = computed(() => {
       srcVariety.maxConsecutiveSameCameraLocation ||
     rulesForm.variety.preferWideOnLocationChange !== srcVariety.preferWideOnLocationChange ||
     Number(rulesForm.variety.burstWindowSecs) !== srcVariety.burstWindowSecs ||
+    rulesForm.jlCuts.enabled !== srcJlCuts.enabled ||
+    Number(rulesForm.jlCuts.defaultJFrames) !== srcJlCuts.defaultJFrames ||
+    Number(rulesForm.jlCuts.defaultLFrames) !== srcJlCuts.defaultLFrames ||
+    Number(rulesForm.jlCuts.fadeFrames) !== srcJlCuts.fadeFrames ||
+    rulesForm.music.enabled !== srcMusic.enabled ||
+    Number(rulesForm.music.fadeInSecs) !== srcMusic.fadeInSecs ||
+    Number(rulesForm.music.fadeOutSecs) !== srcMusic.fadeOutSecs ||
+    Number(rulesForm.music.crossfadeSecs) !== srcMusic.crossfadeSecs ||
+    rulesForm.music.duckingEnabled !== srcMusic.duckingEnabled ||
+    Number(rulesForm.music.duckDb) !== srcMusic.duckDb ||
+    Number(rulesForm.music.duckLeadInSecs) !== srcMusic.duckLeadInSecs ||
+    Number(rulesForm.music.duckHoldOutSecs) !== srcMusic.duckHoldOutSecs ||
+    Number(rulesForm.music.duckRampSecs) !== srcMusic.duckRampSecs ||
+    Number(rulesForm.music.gapBridgeSecs) !== srcMusic.gapBridgeSecs ||
+    Number(rulesForm.music.nonSpeechClipGainDb) !== srcMusic.nonSpeechClipGainDb ||
     Number(timelineForm.fpsNum) !== srcTimeline.fpsNum ||
     Number(timelineForm.fpsDen) !== srcTimeline.fpsDen ||
     Number(timelineForm.width) !== srcTimeline.width ||
@@ -229,8 +277,25 @@ async function saveSettings(): Promise<boolean> {
       preferWideOnLocationChange: rulesForm.variety.preferWideOnLocationChange,
       burstWindowSecs: Number(rulesForm.variety.burstWindowSecs),
     },
-    ...(store.project?.rules.jlCuts ? { jlCuts: store.project.rules.jlCuts } : {}),
-    ...(store.project?.rules.music ? { music: store.project.rules.music } : {}),
+    jlCuts: {
+      enabled: rulesForm.jlCuts.enabled,
+      defaultJFrames: Number(rulesForm.jlCuts.defaultJFrames),
+      defaultLFrames: Number(rulesForm.jlCuts.defaultLFrames),
+      fadeFrames: Number(rulesForm.jlCuts.fadeFrames),
+    },
+    music: {
+      enabled: rulesForm.music.enabled,
+      fadeInSecs: Number(rulesForm.music.fadeInSecs),
+      fadeOutSecs: Number(rulesForm.music.fadeOutSecs),
+      crossfadeSecs: Number(rulesForm.music.crossfadeSecs),
+      duckingEnabled: rulesForm.music.duckingEnabled,
+      duckDb: Number(rulesForm.music.duckDb),
+      duckLeadInSecs: Number(rulesForm.music.duckLeadInSecs),
+      duckHoldOutSecs: Number(rulesForm.music.duckHoldOutSecs),
+      duckRampSecs: Number(rulesForm.music.duckRampSecs),
+      gapBridgeSecs: Number(rulesForm.music.gapBridgeSecs),
+      nonSpeechClipGainDb: Number(rulesForm.music.nonSpeechClipGainDb),
+    },
   };
 
   const timelinePayload: TimelineSettings = {
@@ -608,6 +673,264 @@ async function handleGenerateCutPlan(): Promise<void> {
             :disabled="store.isBusy"
           />
         </label>
+      </div>
+    </section>
+
+    <!-- J/L-Cuts, Musik & Ducking (V2) -->
+    <section class="card card-border bg-base-200">
+      <div class="card-body space-y-5">
+        <h2 class="card-title">J/L-Cuts, Musik &amp; Ducking (V2)</h2>
+
+        <!-- J/L-Cuts & Audio-Fades -->
+        <fieldset class="fieldset min-w-0 space-y-3">
+          <legend class="fieldset-legend">J/L-Cuts &amp; Audio-Fades</legend>
+
+          <label class="flex cursor-pointer items-center justify-between gap-4 py-1">
+            <span class="text-sm">J/L-Cuts automatisch setzen</span>
+            <input
+              v-model="rulesForm.jlCuts.enabled"
+              type="checkbox"
+              class="toggle toggle-primary"
+              :disabled="store.isBusy"
+            />
+          </label>
+
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <fieldset class="fieldset min-w-0">
+              <legend class="fieldset-legend">Standard J-Cut (Frames)</legend>
+              <input
+                v-model.number="rulesForm.jlCuts.defaultJFrames"
+                type="number"
+                min="0"
+                max="60"
+                step="1"
+                class="input w-full"
+                :disabled="store.isBusy || !rulesForm.jlCuts.enabled"
+              />
+              <p class="text-xs leading-relaxed text-base-content/70">
+                Ton des nächsten Clips läuft vor dem Bildschnitt an (0–60 Frames).
+              </p>
+            </fieldset>
+
+            <fieldset class="fieldset min-w-0">
+              <legend class="fieldset-legend">Standard L-Cut (Frames)</legend>
+              <input
+                v-model.number="rulesForm.jlCuts.defaultLFrames"
+                type="number"
+                min="0"
+                max="60"
+                step="1"
+                class="input w-full"
+                :disabled="store.isBusy || !rulesForm.jlCuts.enabled"
+              />
+              <p class="text-xs leading-relaxed text-base-content/70">
+                Ton des vorherigen Clips läuft über den Bildschnitt weiter (0–60 Frames).
+              </p>
+            </fieldset>
+
+            <fieldset class="fieldset min-w-0">
+              <legend class="fieldset-legend">Anti-Klick-Fade (Frames)</legend>
+              <input
+                v-model.number="rulesForm.jlCuts.fadeFrames"
+                type="number"
+                min="0"
+                max="15"
+                step="1"
+                class="input w-full"
+                :disabled="store.isBusy"
+              />
+              <p class="text-xs leading-relaxed text-base-content/70">
+                Kurze Audio-Blende an jedem Schnitt gegen Knackgeräusche (0–15 Frames).
+              </p>
+            </fieldset>
+          </div>
+        </fieldset>
+
+        <div class="divider my-0"></div>
+
+        <!-- Musikspur & Automatisches Ducking -->
+        <fieldset class="fieldset min-w-0 space-y-4">
+          <legend class="fieldset-legend">Musikspur &amp; Automatisches Ducking</legend>
+
+          <label class="flex cursor-pointer items-center justify-between gap-4 py-1">
+            <span class="text-sm">Musikspur aktivieren</span>
+            <input
+              v-model="rulesForm.music.enabled"
+              type="checkbox"
+              class="toggle toggle-primary"
+              :disabled="store.isBusy"
+            />
+          </label>
+
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <fieldset class="fieldset min-w-0">
+              <legend class="fieldset-legend">Einblenden (Sek.)</legend>
+              <input
+                v-model.number="rulesForm.music.fadeInSecs"
+                type="number"
+                min="0"
+                max="15"
+                step="0.5"
+                class="input w-full"
+                :disabled="store.isBusy || !rulesForm.music.enabled"
+              />
+              <p class="text-xs leading-relaxed text-base-content/70">Standard: 1,5 s.</p>
+            </fieldset>
+
+            <fieldset class="fieldset min-w-0">
+              <legend class="fieldset-legend">Ausblenden (Sek.)</legend>
+              <input
+                v-model.number="rulesForm.music.fadeOutSecs"
+                type="number"
+                min="0"
+                max="15"
+                step="0.5"
+                class="input w-full"
+                :disabled="store.isBusy || !rulesForm.music.enabled"
+              />
+              <p class="text-xs leading-relaxed text-base-content/70">Standard: 2,0 s.</p>
+            </fieldset>
+
+            <fieldset class="fieldset min-w-0">
+              <legend class="fieldset-legend">Crossfade zwischen Tracks (Sek.)</legend>
+              <input
+                v-model.number="rulesForm.music.crossfadeSecs"
+                type="number"
+                min="0"
+                max="15"
+                step="0.5"
+                class="input w-full"
+                :disabled="store.isBusy || !rulesForm.music.enabled"
+              />
+              <p class="text-xs leading-relaxed text-base-content/70">
+                Überblendung aufeinanderfolgender Musiktitel.
+              </p>
+            </fieldset>
+
+            <fieldset class="fieldset min-w-0">
+              <legend class="fieldset-legend">Clip-Ton ohne Sprache (dB)</legend>
+              <input
+                v-model.number="rulesForm.music.nonSpeechClipGainDb"
+                type="number"
+                min="-60"
+                max="0"
+                step="1"
+                class="input w-full"
+                :disabled="store.isBusy || !rulesForm.music.enabled"
+              />
+              <p class="text-xs leading-relaxed text-base-content/70">
+                Pegel für Clips ohne Sprache bei aktiver Musik (-60 bis 0 dB).
+              </p>
+            </fieldset>
+          </div>
+
+          <label class="flex cursor-pointer items-center justify-between gap-4 py-1">
+            <span class="text-sm">Automatisches Ducking bei Sprache</span>
+            <input
+              v-model="rulesForm.music.duckingEnabled"
+              type="checkbox"
+              class="toggle toggle-accent"
+              :disabled="store.isBusy || !rulesForm.music.enabled"
+            />
+          </label>
+
+          <fieldset class="fieldset min-w-0">
+            <legend class="fieldset-legend flex w-full items-center justify-between gap-2">
+              <span>Ducking-Absenkung (dB)</span>
+              <span class="font-mono text-xs text-primary tabular-nums">
+                {{ Number(rulesForm.music.duckDb).toFixed(0) }} dB
+              </span>
+            </legend>
+            <input
+              v-model.number="rulesForm.music.duckDb"
+              type="range"
+              min="-36"
+              max="0"
+              step="1"
+              class="range range-primary range-sm w-full"
+              :disabled="
+                store.isBusy || !rulesForm.music.enabled || !rulesForm.music.duckingEnabled
+              "
+            />
+            <p class="text-xs leading-relaxed text-base-content/70">
+              Senkt die Musik bei erkannter Sprache ab (-36 bis 0 dB, Standard: -18 dB).
+            </p>
+          </fieldset>
+
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <fieldset class="fieldset min-w-0">
+              <legend class="fieldset-legend">Vorlauf / Lead-In (Sek.)</legend>
+              <input
+                v-model.number="rulesForm.music.duckLeadInSecs"
+                type="number"
+                min="0"
+                max="3"
+                step="0.05"
+                class="input w-full"
+                :disabled="
+                  store.isBusy || !rulesForm.music.enabled || !rulesForm.music.duckingEnabled
+                "
+              />
+              <p class="text-xs leading-relaxed text-base-content/70">
+                Beginnt Absenkung vor Sprachbeginn.
+              </p>
+            </fieldset>
+
+            <fieldset class="fieldset min-w-0">
+              <legend class="fieldset-legend">Nachlauf / Hold-Out (Sek.)</legend>
+              <input
+                v-model.number="rulesForm.music.duckHoldOutSecs"
+                type="number"
+                min="0"
+                max="5"
+                step="0.1"
+                class="input w-full"
+                :disabled="
+                  store.isBusy || !rulesForm.music.enabled || !rulesForm.music.duckingEnabled
+                "
+              />
+              <p class="text-xs leading-relaxed text-base-content/70">
+                Hält Musik nach Sprachende kurz leise.
+              </p>
+            </fieldset>
+
+            <fieldset class="fieldset min-w-0">
+              <legend class="fieldset-legend">Rampenlänge (Sek.)</legend>
+              <input
+                v-model.number="rulesForm.music.duckRampSecs"
+                type="number"
+                min="0.05"
+                max="3"
+                step="0.05"
+                class="input w-full"
+                :disabled="
+                  store.isBusy || !rulesForm.music.enabled || !rulesForm.music.duckingEnabled
+                "
+              />
+              <p class="text-xs leading-relaxed text-base-content/70">
+                Übergangszeit beim Ab- und Aufblenden.
+              </p>
+            </fieldset>
+
+            <fieldset class="fieldset min-w-0">
+              <legend class="fieldset-legend">Lücken überbrücken (Sek.)</legend>
+              <input
+                v-model.number="rulesForm.music.gapBridgeSecs"
+                type="number"
+                min="0"
+                max="10"
+                step="0.25"
+                class="input w-full"
+                :disabled="
+                  store.isBusy || !rulesForm.music.enabled || !rulesForm.music.duckingEnabled
+                "
+              />
+              <p class="text-xs leading-relaxed text-base-content/70">
+                Kurze Sprechpausen bleiben geduckt ohne Pumpen.
+              </p>
+            </fieldset>
+          </div>
+        </fieldset>
       </div>
     </section>
 

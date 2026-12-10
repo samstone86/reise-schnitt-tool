@@ -29,4 +29,8 @@ pub use models::{
 };
 pub use peaks::AudioPeaks;
 pub use pipeline::{AnalysisProgress, ProbeProgress};
+pub use planner::{
+    apply_jl_cuts_and_fades, compute_audio_mix_plan, plan_music_sequence, AudioMixPlan, DuckMarker,
+    MusicDuckSegment, MusicPlacement, VolumeKeyframe,
+};
 pub use proxies::{ProxyEntry, ProxyFailure, ProxyGenerationResult, ProxyProgress};

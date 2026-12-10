@@ -10,6 +10,7 @@ import type {
   CutPlan,
   CutRules,
   JobProgressEvent,
+  MusicTrack,
   ProjectFile,
   ProxyGenerationResult,
   TimelineSettings,
@@ -221,6 +222,11 @@ export async function getClipPeaksIpc(targetId: string): Promise<AudioPeaks> {
 export async function importMusicFilesIpc(paths: string[]): Promise<ProjectFile> {
   assertTauriRuntime();
   return invoke<ProjectFile>('import_music_files', { paths });
+}
+
+export async function updateMusicTracks(musicTracks: MusicTrack[]): Promise<ProjectFile> {
+  assertTauriRuntime();
+  return invoke<ProjectFile>('update_music_tracks', { musicTracks });
 }
 
 export async function setClipDecisionIpc(

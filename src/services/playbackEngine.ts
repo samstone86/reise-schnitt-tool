@@ -167,31 +167,55 @@ function mergeDuckIntervals(
     return [];
   }
 
-  const expanded = rawIntervals
+  const normalized = rawIntervals
     .map((interval) => ({
-      start: clamp(interval.start - leadInSecs, 0, totalDurationSecs),
-      end: clamp(interval.end + holdOutSecs, 0, totalDurationSecs),
+      start: clamp(interval.start, 0, totalDurationSecs),
+      end: clamp(interval.end, 0, totalDurationSecs),
     }))
     .filter((interval) => interval.end > interval.start)
     .sort((a, b) => a.start - b.start);
 
-  if (expanded.length === 0) {
+  const firstRaw = normalized[0];
+  if (!firstRaw) {
     return [];
   }
 
-  const first = expanded[0];
-  if (!first) {
+  // First bridge short gaps between speech intervals so music does not pump.
+  const bridged: TimeInterval[] = [{ start: firstRaw.start, end: firstRaw.end }];
+  for (let i = 1; i < normalized.length; i += 1) {
+    const next = normalized[i];
+    const prev = bridged[bridged.length - 1];
+    if (!next || !prev) {
+      continue;
+    }
+    if (next.start <= prev.end + gapBridgeSecs) {
+      prev.end = Math.max(prev.end, next.end);
+    } else {
+      bridged.push({ start: next.start, end: next.end });
+    }
+  }
+
+  // Expand each bridged interval by lead-in and hold-out, then merge overlaps.
+  const expanded = bridged
+    .map((interval) => ({
+      start: clamp(interval.start - leadInSecs, 0, totalDurationSecs),
+      end: clamp(interval.end + holdOutSecs, 0, totalDurationSecs),
+    }))
+    .filter((interval) => interval.end > interval.start);
+
+  const firstExpanded = expanded[0];
+  if (!firstExpanded) {
     return [];
   }
 
-  const merged: TimeInterval[] = [{ start: first.start, end: first.end }];
+  const merged: TimeInterval[] = [{ start: firstExpanded.start, end: firstExpanded.end }];
   for (let i = 1; i < expanded.length; i += 1) {
     const next = expanded[i];
     const prev = merged[merged.length - 1];
     if (!next || !prev) {
       continue;
     }
-    if (next.start <= prev.end + gapBridgeSecs) {
+    if (next.start <= prev.end) {
       prev.end = Math.max(prev.end, next.end);
     } else {
       merged.push({ start: next.start, end: next.end });
@@ -263,7 +287,7 @@ export function computeDuckingCurve(
     return [];
   }
 
-  if (!musicRules) {
+  if (!musicRules || !musicRules.enabled) {
     return [
       { timeSecs: 0, gainLinear: 1 },
       { timeSecs: totalDurationSecs, gainLinear: 1 },
@@ -545,19 +569,36 @@ export class PlaybackEngine {
     this.duckingCurve = computeDuckingCurve(plan, clipsById, musicRules);
 
     const segments: MusicSegment[] = [];
-    let musicCursor = 0;
-    for (const track of musicTracks) {
-      if (track.durationSecs <= 0 || musicCursor >= this.durationSecs) {
-        continue;
+    if (musicRules?.enabled) {
+      const requestedCrossfade = Math.max(0, musicRules.crossfadeSecs);
+      let musicCursor = 0;
+      for (const track of musicTracks) {
+        if (track.durationSecs <= 0 || musicCursor >= this.durationSecs) {
+          continue;
+        }
+        const prevSegment = segments[segments.length - 1];
+        let startSecs = musicCursor;
+        if (prevSegment && requestedCrossfade > 0) {
+          const prevDur = prevSegment.endSecs - prevSegment.startSecs;
+          const overlapSecs = clamp(
+            requestedCrossfade,
+            0,
+            Math.min(prevDur, track.durationSecs) * 0.45,
+          );
+          startSecs = Math.max(prevSegment.startSecs, musicCursor - overlapSecs);
+        }
+        const endSecs = Math.min(this.durationSecs, startSecs + track.durationSecs);
+        if (endSecs <= startSecs) {
+          continue;
+        }
+        segments.push({
+          track,
+          startSecs,
+          endSecs,
+          url: toMediaUrl(track.sourcePath),
+        });
+        musicCursor = endSecs;
       }
-      const endSecs = Math.min(this.durationSecs, musicCursor + track.durationSecs);
-      segments.push({
-        track,
-        startSecs: musicCursor,
-        endSecs,
-        url: toMediaUrl(track.sourcePath),
-      });
-      musicCursor = endSecs;
     }
     this.musicSegments = segments;
     this.resetMusicScheduleWindow();
