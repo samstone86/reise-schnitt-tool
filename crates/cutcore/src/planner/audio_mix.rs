@@ -338,7 +338,9 @@ pub fn compute_audio_mix_plan(
     let raw_speech = collect_timeline_speech_intervals(plan, clips);
     let duck_regions = expand_and_merge_intervals(&raw_speech, music_rules, total_duration);
     let duck_db = if music_rules.duck_db.is_finite() {
-        music_rules.duck_db.clamp(MIN_CLIP_GAIN_DB, MAX_CLIP_GAIN_DB)
+        music_rules
+            .duck_db
+            .clamp(MIN_CLIP_GAIN_DB, MAX_CLIP_GAIN_DB)
     } else {
         -18.0
     };
@@ -424,8 +426,7 @@ fn inspect_entry_audio(entry: &CutEntry, clip: Option<&Clip>, fps: f64) -> Entry
     let mean_rms_db = if rms_count > 0 {
         Some((rms_sum / rms_count as f64) as f32)
     } else {
-        clip
-            .and_then(|c| c.analysis.as_ref())
+        clip.and_then(|c| c.analysis.as_ref())
             .and_then(|a| a.mean_audio_rms_db)
             .filter(|rms| rms.is_finite())
     };

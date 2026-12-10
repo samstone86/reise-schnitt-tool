@@ -948,12 +948,8 @@ fn write_keyframed_music_placement(
     );
     write_event(writer, Event::Start(clip_tag))?;
 
-    let snapped_kfs = collect_snapped_keyframes(
-        placement,
-        &ctx.mix_plan.ducking_keyframes,
-        fps_num,
-        fps_den,
-    )?;
+    let snapped_kfs =
+        collect_snapped_keyframes(placement, &ctx.mix_plan.ducking_keyframes, fps_num, fps_den)?;
 
     if !snapped_kfs.is_empty() {
         let base_amount = format_db_value(placement.gain_db);
@@ -1587,8 +1583,8 @@ mod tests {
         let timeline = test_timeline();
         let (clips, plan) = make_three_clip_plan(&timeline);
 
-        let xml = export_fcpxml("V1 Compat", &timeline, &plan, &clips)
-            .expect("v1 export should succeed");
+        let xml =
+            export_fcpxml("V1 Compat", &timeline, &plan, &clips).expect("v1 export should succeed");
 
         assert_well_formed_xml(&xml);
         assert!(xml.contains("<fcpxml version=\"1.9\">"));

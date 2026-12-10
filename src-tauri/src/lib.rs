@@ -1116,7 +1116,9 @@ async fn update_music_tracks(
             return Err(format!("Ungültige Dauer für Musik-Track '{track_id}'."));
         }
         if !track.gain_db.is_finite() {
-            return Err(format!("Ungültige Lautstärke für Musik-Track '{track_id}'."));
+            return Err(format!(
+                "Ungültige Lautstärke für Musik-Track '{track_id}'."
+            ));
         }
         track.gain_db = track.gain_db.clamp(-60.0, 12.0);
     }

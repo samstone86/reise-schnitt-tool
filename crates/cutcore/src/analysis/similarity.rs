@@ -50,9 +50,8 @@ pub fn compute_signature_from_rgb(img: &RgbImage) -> VisualSignature {
 
 /// Decodes a JPEG byte slice and computes its [`VisualSignature`].
 pub fn compute_signature_from_jpeg_bytes(bytes: &[u8]) -> Result<VisualSignature> {
-    let decoded = image::load_from_memory_with_format(bytes, ImageFormat::Jpeg).map_err(|err| {
-        CutError::InvalidInput(format!("Failed to decode JPEG thumbnail: {err}"))
-    })?;
+    let decoded = image::load_from_memory_with_format(bytes, ImageFormat::Jpeg)
+        .map_err(|err| CutError::InvalidInput(format!("Failed to decode JPEG thumbnail: {err}")))?;
     let rgb = decoded.to_rgb8();
     Ok(compute_signature_from_rgb(&rgb))
 }

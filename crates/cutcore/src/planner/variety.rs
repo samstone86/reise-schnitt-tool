@@ -66,23 +66,8 @@ pub const REASON_VISUAL_VARIETY: &str = "Umgestellt: Visuelle Abwechslung";
 
 /// Case-insensitive camera model and filename markers identifying drone or wide-angle shots.
 const WIDE_OR_DRONE_MARKERS: &[&str] = &[
-    "dji",
-    "mavic",
-    "mini",
-    "air ",
-    "air2",
-    "air3",
-    "avata",
-    "phantom",
-    "inspire",
-    "skydio",
-    "autel",
-    "gopro",
-    "hero",
-    "osmo",
-    "action",
-    "insta360",
-    "wide",
+    "dji", "mavic", "mini", "air ", "air2", "air3", "avata", "phantom", "inspire", "skydio",
+    "autel", "gopro", "hero", "osmo", "action", "insta360", "wide",
 ];
 
 /// A single selected clip from the input candidate slice with an optional German reason.
@@ -282,13 +267,8 @@ pub fn order_and_thin_candidates(
     let mut skipped: Vec<(String, String)> = Vec::new();
 
     for (cluster_idx, cluster) in clusters.iter().enumerate() {
-        let kept_after_burst = thin_cluster_bursts(
-            clips,
-            cluster,
-            rules,
-            camera_offsets,
-            &mut skipped,
-        );
+        let kept_after_burst =
+            thin_cluster_bursts(clips, cluster, rules, camera_offsets, &mut skipped);
 
         if kept_after_burst.is_empty() {
             continue;
