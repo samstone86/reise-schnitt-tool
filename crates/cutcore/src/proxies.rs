@@ -839,6 +839,7 @@ mod tests {
                 sample_cut_entry(&clip_a, 10),
             ],
             excluded_clip_ids: vec![clip_unused.id.clone()],
+            skipped_clip_reasons: std::collections::BTreeMap::new(),
         };
 
         let clips = vec![clip_a.clone(), clip_b.clone(), clip_unused];

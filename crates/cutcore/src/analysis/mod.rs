@@ -5,6 +5,7 @@
 
 pub mod audio;
 pub mod scoring;
+pub mod similarity;
 pub mod video;
 
 use std::path::Path;
@@ -17,6 +18,11 @@ pub use audio::{
     analyze_audio_file, analyze_pcm_samples, AudioWindowMetrics, ANALYSIS_SAMPLE_RATE,
 };
 pub use scoring::{compute_window_quality_score, evaluate_clip_decision, merge_and_score_analysis};
+pub use similarity::{
+    compute_clip_visual_signature, compute_signature_from_jpeg_bytes,
+    compute_signature_from_jpeg_path, compute_signature_from_rgb, dhash_hamming_distance,
+    histogram_cosine_similarity, visual_similarity,
+};
 pub use video::{
     analyze_grayscale_frames, analyze_video_file, VideoWindowMetrics, ANALYSIS_FPS,
     DEFAULT_WINDOW_SECS,

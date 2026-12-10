@@ -4,8 +4,11 @@ import { useProjectStore } from '@/stores/projectStore';
 import {
   createDefaultCutRules,
   createDefaultTimelineSettings,
+  VARIETY_PRESET_DEFAULTS,
   type CutRules,
   type TimelineSettings,
+  type VarietyPreset,
+  type VarietyRules,
 } from '@/types/project';
 
 const RESOLUTION_PRESETS = [
@@ -19,9 +22,25 @@ const RESOLUTION_PRESETS = [
 
 const KNOWN_RESOLUTIONS = new Set<string>(RESOLUTION_PRESETS.map((preset) => preset.value));
 
+const VARIETY_PRESET_OPTIONS: ReadonlyArray<{ id: VarietyPreset; label: string }> = [
+  { id: 'calm', label: 'Ruhig' },
+  { id: 'balanced', label: 'Ausgewogen' },
+  { id: 'dynamic', label: 'Abwechslungsreich' },
+];
+
 const store = useProjectStore();
 
-const rulesForm = reactive<CutRules>(createDefaultCutRules());
+type RulesFormState = CutRules & { variety: VarietyRules };
+
+function createInitialRulesForm(): RulesFormState {
+  const defaults = createDefaultCutRules();
+  return {
+    ...defaults,
+    variety: { ...(defaults.variety ?? VARIETY_PRESET_DEFAULTS.balanced) },
+  };
+}
+
+const rulesForm = reactive<RulesFormState>(createInitialRulesForm());
 const timelineForm = reactive<TimelineSettings>(createDefaultTimelineSettings());
 const unlimitedMaxLength = ref(false);
 const maxLengthInput = ref(15);
@@ -39,6 +58,7 @@ function syncFromStore(): void {
   rulesForm.seed = srcRules.seed;
   rulesForm.audioTrim = { ...srcRules.audioTrim };
   rulesForm.audioNormalization = { ...srcRules.audioNormalization };
+  rulesForm.variety = { ...(srcRules.variety ?? VARIETY_PRESET_DEFAULTS.balanced) };
 
   unlimitedMaxLength.value = srcRules.maxClipDurationSecs === null;
   maxLengthInput.value = srcRules.maxClipDurationSecs ?? 15;
@@ -119,6 +139,16 @@ const hasLengthValidationError = computed(() => {
   return !Number.isFinite(max) || max <= 0 || max < min;
 });
 
+function applyVarietyPreset(preset: VarietyPreset): void {
+  const next = VARIETY_PRESET_DEFAULTS[preset];
+  rulesForm.variety.preset = next.preset;
+  rulesForm.variety.similarityWeight = next.similarityWeight;
+  rulesForm.variety.motionAlternationWeight = next.motionAlternationWeight;
+  rulesForm.variety.maxConsecutiveSameCameraLocation = next.maxConsecutiveSameCameraLocation;
+  rulesForm.variety.preferWideOnLocationChange = next.preferWideOnLocationChange;
+  rulesForm.variety.burstWindowSecs = next.burstWindowSecs;
+}
+
 const hasUnsavedChanges = computed(() => {
   const project = store.project;
   if (!project) {
@@ -126,6 +156,7 @@ const hasUnsavedChanges = computed(() => {
   }
 
   const srcRules = project.rules;
+  const srcVariety = srcRules.variety ?? VARIETY_PRESET_DEFAULTS.balanced;
   const srcTimeline = project.timeline;
   const effectiveMaxLength = unlimitedMaxLength.value ? null : Number(maxLengthInput.value);
 
@@ -145,6 +176,13 @@ const hasUnsavedChanges = computed(() => {
     rulesForm.audioNormalization.enabled !== srcRules.audioNormalization.enabled ||
     Number(rulesForm.audioNormalization.targetRmsDb) !== srcRules.audioNormalization.targetRmsDb ||
     Number(rulesForm.audioNormalization.maxGainDb) !== srcRules.audioNormalization.maxGainDb ||
+    rulesForm.variety.preset !== srcVariety.preset ||
+    Number(rulesForm.variety.similarityWeight) !== srcVariety.similarityWeight ||
+    Number(rulesForm.variety.motionAlternationWeight) !== srcVariety.motionAlternationWeight ||
+    Number(rulesForm.variety.maxConsecutiveSameCameraLocation) !==
+      srcVariety.maxConsecutiveSameCameraLocation ||
+    rulesForm.variety.preferWideOnLocationChange !== srcVariety.preferWideOnLocationChange ||
+    Number(rulesForm.variety.burstWindowSecs) !== srcVariety.burstWindowSecs ||
     Number(timelineForm.fpsNum) !== srcTimeline.fpsNum ||
     Number(timelineForm.fpsDen) !== srcTimeline.fpsDen ||
     Number(timelineForm.width) !== srcTimeline.width ||
@@ -183,6 +221,16 @@ async function saveSettings(): Promise<boolean> {
       maxGainDb: Number(rulesForm.audioNormalization.maxGainDb),
     },
     seed: Number(rulesForm.seed),
+    variety: {
+      preset: rulesForm.variety.preset,
+      similarityWeight: Number(rulesForm.variety.similarityWeight),
+      motionAlternationWeight: Number(rulesForm.variety.motionAlternationWeight),
+      maxConsecutiveSameCameraLocation: Number(rulesForm.variety.maxConsecutiveSameCameraLocation),
+      preferWideOnLocationChange: rulesForm.variety.preferWideOnLocationChange,
+      burstWindowSecs: Number(rulesForm.variety.burstWindowSecs),
+    },
+    ...(store.project?.rules.jlCuts ? { jlCuts: store.project.rules.jlCuts } : {}),
+    ...(store.project?.rules.music ? { music: store.project.rules.music } : {}),
   };
 
   const timelinePayload: TimelineSettings = {
@@ -448,6 +496,120 @@ async function handleGenerateCutPlan(): Promise<void> {
         </div>
       </section>
     </div>
+
+    <!-- Abwechslungsregeln (V2) -->
+    <section class="card card-border bg-base-200">
+      <div class="card-body space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <h2 class="card-title">Abwechslungsregeln (V2)</h2>
+          <div class="join" role="group" aria-label="Abwechslungs-Preset">
+            <button
+              v-for="option in VARIETY_PRESET_OPTIONS"
+              :key="option.id"
+              type="button"
+              class="btn btn-sm join-item"
+              :class="
+                rulesForm.variety.preset === option.id
+                  ? 'btn-primary'
+                  : 'btn-ghost border border-base-300'
+              "
+              :aria-pressed="rulesForm.variety.preset === option.id"
+              :disabled="store.isBusy"
+              @click="applyVarietyPreset(option.id)"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <fieldset class="fieldset min-w-0">
+            <legend class="fieldset-legend flex w-full items-center justify-between gap-2">
+              <span>Visuelle Ähnlichkeit vermeiden</span>
+              <span class="font-mono text-xs text-primary tabular-nums">
+                {{ Math.round(Number(rulesForm.variety.similarityWeight) * 100) }} %
+              </span>
+            </legend>
+            <input
+              v-model.number="rulesForm.variety.similarityWeight"
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              class="range range-primary range-sm w-full"
+              :disabled="store.isBusy"
+            />
+            <p class="text-xs leading-relaxed text-base-content/70">
+              Vermeidet direkt aufeinanderfolgende Clips mit sehr ähnlichem Bildinhalt.
+            </p>
+          </fieldset>
+
+          <fieldset class="fieldset min-w-0">
+            <legend class="fieldset-legend flex w-full items-center justify-between gap-2">
+              <span>Ruhe / Bewegung wechseln</span>
+              <span class="font-mono text-xs text-accent tabular-nums">
+                {{ Math.round(Number(rulesForm.variety.motionAlternationWeight) * 100) }} %
+              </span>
+            </legend>
+            <input
+              v-model.number="rulesForm.variety.motionAlternationWeight"
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              class="range range-accent range-sm w-full"
+              :disabled="store.isBusy"
+            />
+            <p class="text-xs leading-relaxed text-base-content/70">
+              Wechselt gezielt zwischen ruhigen Aufnahmen und dynamischen Bewegungen ab.
+            </p>
+          </fieldset>
+
+          <fieldset class="fieldset min-w-0">
+            <legend class="fieldset-legend">Max. Clips gleicher Kamera &amp; Ort in Folge</legend>
+            <input
+              v-model.number="rulesForm.variety.maxConsecutiveSameCameraLocation"
+              type="number"
+              min="1"
+              max="10"
+              step="1"
+              class="input w-full"
+              :disabled="store.isBusy"
+            />
+            <p class="text-xs leading-relaxed text-base-content/70">
+              Begrenzt Serien aus derselben Kamera am selben Aufnahmeort (Standard: 2).
+            </p>
+          </fieldset>
+
+          <fieldset class="fieldset min-w-0">
+            <legend class="fieldset-legend">Serien-Ausdünnung (Sek.)</legend>
+            <input
+              v-model.number="rulesForm.variety.burstWindowSecs"
+              type="number"
+              min="0"
+              max="60"
+              step="1"
+              class="input w-full"
+              :disabled="store.isBusy"
+            />
+            <p class="text-xs leading-relaxed text-base-content/70">
+              Dünnt schnell hintereinander aufgenommene Serien-Clips innerhalb dieses Zeitfensters
+              auf die stärksten Aufnahmen aus (0 = aus).
+            </p>
+          </fieldset>
+        </div>
+
+        <label class="flex cursor-pointer items-center justify-between gap-4 pt-1">
+          <span class="text-sm">Drohne / Weitwinkel bei Ortswechsel bevorzugen</span>
+          <input
+            v-model="rulesForm.variety.preferWideOnLocationChange"
+            type="checkbox"
+            class="toggle toggle-primary"
+            :disabled="store.isBusy"
+          />
+        </label>
+      </div>
+    </section>
 
     <!-- Timeline- & Export-Einstellungen -->
     <section class="card card-border bg-base-200">

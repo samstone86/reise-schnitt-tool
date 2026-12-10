@@ -156,6 +156,7 @@ mod tests {
                 windows,
                 overall_score: 0.85,
                 mean_audio_rms_db,
+                visual_signature: None,
             }),
             decision: ClipDecision::Keep,
             user_overridden: false,

@@ -130,6 +130,7 @@ pub fn build_passthrough_cut_plan(
         total_duration: running_offset,
         entries,
         excluded_clip_ids,
+        skipped_clip_reasons: std::collections::BTreeMap::new(),
     }
 }
 

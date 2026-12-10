@@ -65,6 +65,34 @@ interface ClipSyncInfo {
   tooltip: string;
 }
 
+interface ClipPlanReason {
+  kind: 'skipped' | 'moved';
+  text: string;
+}
+
+const cutPlanReasonByClipId = computed<Record<string, ClipPlanReason>>(() => {
+  const plan = store.project?.lastCutPlan;
+  if (!plan) {
+    return {};
+  }
+  const map: Record<string, ClipPlanReason> = {};
+  if (plan.skippedClipReasons) {
+    for (const [clipId, reason] of Object.entries(plan.skippedClipReasons)) {
+      if (reason) {
+        map[clipId] = { kind: 'skipped', text: reason };
+      }
+    }
+  }
+  for (const entry of plan.entries) {
+    if (entry.skipOrMoveReason) {
+      map[entry.clipId] = { kind: 'moved', text: entry.skipOrMoveReason };
+    } else {
+      delete map[entry.clipId];
+    }
+  }
+  return map;
+});
+
 function getClipSyncInfo(clip: Clip): ClipSyncInfo | null {
   const offsetSecs = store.getCameraOffsetSecs(clip.metadata?.cameraModel);
   if (offsetSecs === 0) {
@@ -326,6 +354,17 @@ function handleAddToTimeline(clip: Clip): void {
           :disabled="store.isBusy || updatingClipId === clip.id"
           @decide="handleClipDecision"
         />
+        <div v-if="cutPlanReasonByClipId[clip.id]" class="flex items-center">
+          <span
+            class="badge badge-soft badge-xs max-w-full"
+            :class="
+              cutPlanReasonByClipId[clip.id]?.kind === 'skipped' ? 'badge-warning' : 'badge-info'
+            "
+            :title="cutPlanReasonByClipId[clip.id]?.text"
+          >
+            <span class="truncate">{{ cutPlanReasonByClipId[clip.id]?.text }}</span>
+          </span>
+        </div>
         <div
           v-if="getClipSyncInfo(clip)"
           class="flex items-center justify-between gap-2 rounded-field border border-primary/30 bg-base-200 px-3 py-1.5 text-xs"

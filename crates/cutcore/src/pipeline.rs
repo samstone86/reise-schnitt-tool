@@ -7,8 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::analysis;
-use crate::analysis::scoring;
+use crate::analysis::{self, scoring, similarity};
 use crate::error::CutError;
 use crate::models::{Clip, CutRules};
 use crate::probe;
@@ -322,6 +321,7 @@ where
             .is_some_and(|existing| existing.cache_key == cache_key);
 
         if in_memory_valid {
+            populate_visual_signature_if_missing(project_dir, clip);
             scoring::evaluate_clip_decision(clip, rules);
         } else {
             let cached_analysis =
@@ -339,6 +339,7 @@ where
 
             if let Some(cached) = cached_analysis {
                 clip.analysis = Some(cached);
+                populate_visual_signature_if_missing(project_dir, clip);
                 scoring::evaluate_clip_decision(clip, rules);
             } else {
                 if cancel.load(Ordering::SeqCst) {
@@ -346,7 +347,11 @@ where
                 }
                 clip.analysis = None;
                 match analysis::analyze_single_clip(ffmpeg_bin, clip, cancel) {
-                    Ok(result) => {
+                    Ok(mut result) => {
+                        if result.visual_signature.is_none() && !clip.thumbnails.is_empty() {
+                            result.visual_signature =
+                                similarity::compute_clip_visual_signature(&clip.thumbnails);
+                        }
                         if let Err(err) =
                             project_store::save_cached_analysis(project_dir, &clip.id, &result)
                         {
@@ -395,6 +400,51 @@ where
     }
 
     was_cancelled
+}
+
+/// Computes and caches [`crate::models::VisualSignature`] in parallel for all clips
+/// that already have an analysis without a visual signature and at least one existing
+/// thumbnail file.
+///
+/// Returns the number of clips whose visual signature was newly populated.
+pub fn ensure_visual_signatures(project_dir: &Path, clips: &mut [Clip]) -> usize {
+    let populated = AtomicUsize::new(0);
+
+    clips.par_iter_mut().for_each(|clip| {
+        if populate_visual_signature_if_missing(project_dir, clip) {
+            populated.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+
+    populated.load(Ordering::SeqCst)
+}
+
+fn populate_visual_signature_if_missing(project_dir: &Path, clip: &mut Clip) -> bool {
+    let needs_sig = clip
+        .analysis
+        .as_ref()
+        .is_some_and(|a| a.visual_signature.is_none());
+    if !needs_sig || clip.thumbnails.is_empty() {
+        return false;
+    }
+
+    let Some(sig) = similarity::compute_clip_visual_signature(&clip.thumbnails) else {
+        return false;
+    };
+
+    if let Some(analysis) = clip.analysis.as_mut() {
+        analysis.visual_signature = Some(sig);
+        if let Err(err) = project_store::save_cached_analysis(project_dir, &clip.id, analysis) {
+            tracing::warn!(
+                clip_id = %clip.id,
+                error = %err,
+                "Failed to save analysis cache after computing visual signature"
+            );
+        }
+        return true;
+    }
+
+    false
 }
 
 #[cfg(test)]
@@ -576,6 +626,7 @@ mod tests {
             }],
             overall_score,
             mean_audio_rms_db: Some(-18.0),
+            visual_signature: None,
         }
     }
 
@@ -751,5 +802,58 @@ mod tests {
             clips[1].rejection_reasons,
             vec![RejectionReason::ProbeFailed]
         );
+    }
+
+    #[test]
+    fn ensure_visual_signatures_populates_and_caches_missing_signatures() {
+        let tmp = TempDirGuard::new("visual_signatures");
+        let _ = project_store::create_project("Visual Sig", tmp.path()).expect("create project");
+
+        let mut clip_with_thumb = make_unprobed_clip("clip-sig", PathBuf::from("/clips/sig.mp4"));
+        clip_with_thumb.metadata = Some(sample_meta());
+        clip_with_thumb.analysis = Some(sample_good_analysis(clip_with_thumb.cache_key(), 0.80));
+
+        let thumb_dir = project_store::clip_thumbnails_dir(tmp.path(), &clip_with_thumb.id);
+        fs::create_dir_all(&thumb_dir).expect("create thumb dir");
+        let thumb_path = thumb_dir.join("thumb_0.jpg");
+
+        let img = image::RgbImage::from_fn(32, 24, |x, y| {
+            image::Rgb([(x * 8) as u8, (y * 10) as u8, 128])
+        });
+        let mut jpeg_buf = Vec::new();
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg_buf, 90);
+        encoder.encode_image(&img).expect("encode jpeg");
+        fs::write(&thumb_path, &jpeg_buf).expect("write thumb jpeg");
+        clip_with_thumb.thumbnails = vec![thumb_path];
+
+        let mut clip_no_thumb =
+            make_unprobed_clip("clip-no-thumb", PathBuf::from("/clips/nothumb.mp4"));
+        clip_no_thumb.metadata = Some(sample_meta());
+        clip_no_thumb.analysis = Some(sample_good_analysis(clip_no_thumb.cache_key(), 0.80));
+
+        let mut clips = [clip_with_thumb, clip_no_thumb];
+
+        let populated = ensure_visual_signatures(tmp.path(), &mut clips);
+        assert_eq!(populated, 1);
+
+        let sig = clips[0]
+            .analysis
+            .as_ref()
+            .and_then(|a| a.visual_signature.as_ref());
+        assert!(sig.is_some());
+
+        let sig_missing = clips[1]
+            .analysis
+            .as_ref()
+            .and_then(|a| a.visual_signature.as_ref());
+        assert!(sig_missing.is_none());
+
+        let key = clips[0].cache_key();
+        let cached_res = project_store::load_cached_analysis(tmp.path(), &clips[0].id, &key);
+        let cached = cached_res.expect("load cache").expect("cached analysis");
+        assert!(cached.visual_signature.is_some());
+
+        let second_pass = ensure_visual_signatures(tmp.path(), &mut clips);
+        assert_eq!(second_pass, 0);
     }
 }

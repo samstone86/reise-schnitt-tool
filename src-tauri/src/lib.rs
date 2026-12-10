@@ -1167,10 +1167,78 @@ async fn import_fcpxml(
     Ok(project.clone())
 }
 
+/// Populates missing [`cutcore::models::VisualSignature`] entries from cached JPEG thumbnails
+/// on a background thread so migrated V1 projects benefit from variety planning without
+/// re-analyzing video streams.
+async fn ensure_project_visual_signatures(state: &State<'_, AppState>) -> Result<(), String> {
+    let pending: Option<(PathBuf, Vec<Clip>)> = {
+        let guard = state.project.lock().await;
+        let Some(project) = guard.as_ref() else {
+            return Err(NO_PROJECT_ERROR.to_string());
+        };
+        let needs_signatures = project.clips.iter().any(|clip| {
+            clip.analysis
+                .as_ref()
+                .is_some_and(|a| a.visual_signature.is_none())
+                && !clip.thumbnails.is_empty()
+        });
+        if needs_signatures {
+            Some((project.project_dir.clone(), project.clips.clone()))
+        } else {
+            None
+        }
+    };
+
+    let Some((project_dir, mut clips_copy)) = pending else {
+        return Ok(());
+    };
+
+    let (updated_clips, populated_count) = tokio::task::spawn_blocking(move || {
+        let count = cutcore::pipeline::ensure_visual_signatures(&project_dir, &mut clips_copy);
+        (clips_copy, count)
+    })
+    .await
+    .map_err(|err| {
+        error!(error = %err, "Background visual signature computation failed");
+        format!("Visuelle Signaturen konnten nicht berechnet werden: {err}")
+    })?;
+
+    if populated_count > 0 {
+        let sig_map: HashMap<String, cutcore::models::VisualSignature> = updated_clips
+            .into_iter()
+            .filter_map(|clip| {
+                clip.analysis
+                    .and_then(|a| a.visual_signature)
+                    .map(|sig| (clip.id, sig))
+            })
+            .collect();
+
+        let mut guard = state.project.lock().await;
+        if let Some(project) = guard.as_mut() {
+            for clip in &mut project.clips {
+                if let Some(sig) = sig_map.get(&clip.id) {
+                    if let Some(analysis) = clip.analysis.as_mut() {
+                        analysis.visual_signature = Some(sig.clone());
+                    }
+                }
+            }
+        }
+
+        info!(
+            populated_count,
+            "Populated missing visual signatures from cached thumbnails"
+        );
+    }
+
+    Ok(())
+}
+
 /// Generates a deterministic cut plan for the active project, stores it on the project,
 /// persists the project, and returns the updated project state.
 #[tauri::command]
 async fn generate_cut_plan(state: State<'_, AppState>) -> Result<ProjectFile, String> {
+    ensure_project_visual_signatures(&state).await?;
+
     let mut guard = state.project.lock().await;
     let Some(project) = guard.as_mut() else {
         return Err(NO_PROJECT_ERROR.to_string());
@@ -1236,6 +1304,8 @@ pub async fn save_cut_plan(
 /// persists the project, and returns the updated project state.
 #[tauri::command]
 pub async fn recalculate_cut_plan(state: State<'_, AppState>) -> Result<ProjectFile, String> {
+    ensure_project_visual_signatures(&state).await?;
+
     let mut guard = state.project.lock().await;
     let Some(project) = guard.as_mut() else {
         return Err(NO_PROJECT_ERROR.to_string());

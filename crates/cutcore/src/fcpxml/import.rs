@@ -638,6 +638,7 @@ mod tests {
                 skip_or_move_reason: None,
             }],
             excluded_clip_ids: Vec::new(),
+            skipped_clip_reasons: std::collections::BTreeMap::new(),
         };
 
         let xml = export_fcpxml("Sommerurlaub", &timeline, &plan, &clips).expect("export");
@@ -717,6 +718,7 @@ mod tests {
                 skip_or_move_reason: None,
             }],
             excluded_clip_ids: Vec::new(),
+            skipped_clip_reasons: std::collections::BTreeMap::new(),
         };
 
         let xml = export_fcpxml("DJI Test", &timeline, &plan, &[clip]).expect("export");
@@ -775,6 +777,7 @@ mod tests {
                 skip_or_move_reason: None,
             }],
             excluded_clip_ids: Vec::new(),
+            skipped_clip_reasons: std::collections::BTreeMap::new(),
         };
         let dji_xml = export_fcpxml("DJI TMCD", &timeline, &dji_plan, &[dji_clip]).expect("export");
         assert!(dji_xml.contains("start=\"269472203/15000s\""));
@@ -853,6 +856,7 @@ mod tests {
                 },
             ],
             excluded_clip_ids: Vec::new(),
+            skipped_clip_reasons: std::collections::BTreeMap::new(),
         };
 
         let xml = export_fcpxml("Mixed Test", &timeline, &plan, &clips).expect("export v1.10");

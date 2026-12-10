@@ -6,9 +6,10 @@
 
 pub mod normalize;
 pub mod trim;
+pub mod variety;
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use chrono::Utc;
 
@@ -21,6 +22,10 @@ use crate::models::{
 
 pub use normalize::compute_clip_gain_db;
 pub use trim::{best_window, effective_source_bounds, select_clip_trim, TrimSelection};
+pub use variety::{
+    clip_mean_motion, cluster_chronological_clips, haversine_distance_meters,
+    is_wide_or_drone_shot, order_and_thin_candidates, VarietyChoice, VarietyPlanOrder,
+};
 
 /// Default overall quality score assumed for clips without cached analysis.
 const DEFAULT_UNANALYZED_SCORE: f32 = 0.5;
@@ -103,10 +108,20 @@ pub fn generate_cut_plan_from_parts_with_offsets(
         compare_clips(a, b, rules.sort_order, rules.seed, camera_offsets)
     });
 
-    let mut entries: Vec<CutEntry> = Vec::with_capacity(candidates.len());
+    let candidate_clips: Vec<&Clip> = candidates.iter().map(|(clip, _)| *clip).collect();
+    let variety_order = order_and_thin_candidates(&candidate_clips, rules, camera_offsets);
+
+    let mut skipped_clip_reasons: BTreeMap<String, String> = BTreeMap::new();
+    for (clip_id, reason) in variety_order.skipped {
+        excluded_clip_ids.push(clip_id.clone());
+        skipped_clip_reasons.insert(clip_id, reason);
+    }
+
+    let mut entries: Vec<CutEntry> = Vec::with_capacity(variety_order.ordered.len());
     let mut running_offset = RationalTime::zero();
 
-    for (clip, bounds) in candidates {
+    for choice in variety_order.ordered {
+        let (clip, bounds) = candidates[choice.clip_index];
         let Some(selection) = select_clip_trim(clip, rules) else {
             excluded_clip_ids.push(clip.id.clone());
             continue;
@@ -176,7 +191,7 @@ pub fn generate_cut_plan_from_parts_with_offsets(
             l_cut_frames: None,
             audio_fade_in_frames: 0,
             audio_fade_out_frames: 0,
-            skip_or_move_reason: None,
+            skip_or_move_reason: choice.reason,
         });
     }
 
@@ -187,6 +202,7 @@ pub fn generate_cut_plan_from_parts_with_offsets(
         total_duration: running_offset,
         entries,
         excluded_clip_ids,
+        skipped_clip_reasons,
     })
 }
 
@@ -265,6 +281,8 @@ pub fn recalculate_preserving_locked(
     let included_clip_ids: HashSet<&str> = entries.iter().map(|e| e.clip_id.as_str()).collect();
     let mut excluded_clip_ids = unlocked_plan.excluded_clip_ids;
     excluded_clip_ids.retain(|id| !included_clip_ids.contains(id.as_str()));
+    let mut skipped_clip_reasons = unlocked_plan.skipped_clip_reasons;
+    skipped_clip_reasons.retain(|id, _| !included_clip_ids.contains(id.as_str()));
 
     Ok(CutPlan {
         created_at: Utc::now(),
@@ -273,6 +291,7 @@ pub fn recalculate_preserving_locked(
         total_duration: running_offset,
         entries,
         excluded_clip_ids,
+        skipped_clip_reasons,
     })
 }
 
@@ -482,6 +501,7 @@ mod tests {
                 windows: make_clean_windows(duration_secs, Some(-24.0)),
                 overall_score: 0.8,
                 mean_audio_rms_db: Some(-24.0),
+                visual_signature: None,
             }),
             decision: ClipDecision::Keep,
             user_overridden: false,

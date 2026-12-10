@@ -52,6 +52,7 @@ interface AlternativeCandidate {
   thumbnailUrl: string;
   scorePercent: number | null;
   hasVarietyBonus: boolean;
+  skipReason: string | null;
   rankScore: number;
 }
 
@@ -175,6 +176,7 @@ const alternativeCandidates = computed<AlternativeCandidate[]>(() => {
       thumbnailUrl: firstThumb ? toThumbnailUrl(firstThumb) : '',
       scorePercent: clip.analysis ? Math.round(clip.analysis.overallScore * 100) : null,
       hasVarietyBonus,
+      skipReason: plan?.skippedClipReasons?.[clip.id] ?? null,
       rankScore,
     });
   }
@@ -829,6 +831,14 @@ onUnmounted(() => {
             </div>
 
             <div class="flex flex-wrap items-center gap-1.5">
+              <span
+                v-if="selectedEntry?.skipOrMoveReason"
+                class="badge badge-soft badge-info badge-sm max-w-64"
+                :title="selectedEntry.skipOrMoveReason"
+              >
+                <span class="truncate">{{ selectedEntry.skipOrMoveReason }}</span>
+              </span>
+
               <!-- Ausgewählter Clip: Sperren, Alternativen, Entfernen -->
               <button
                 type="button"
@@ -921,6 +931,15 @@ onUnmounted(() => {
                 </button>
               </div>
 
+              <div v-if="selectedEntry?.skipOrMoveReason" class="flex items-center">
+                <span
+                  class="badge badge-soft badge-info badge-sm max-w-full"
+                  :title="selectedEntry.skipOrMoveReason"
+                >
+                  <span class="truncate">{{ selectedEntry.skipOrMoveReason }}</span>
+                </span>
+              </div>
+
               <div
                 v-if="alternativeCandidates.length === 0"
                 class="py-6 text-center text-xs text-base-content/65"
@@ -968,6 +987,13 @@ onUnmounted(() => {
                         title="Andere Kamera als benachbarte Clips"
                       >
                         Wechsel
+                      </span>
+                      <span
+                        v-if="candidate.skipReason"
+                        class="badge badge-soft badge-warning badge-xs max-w-full"
+                        :title="candidate.skipReason"
+                      >
+                        <span class="truncate">{{ candidate.skipReason }}</span>
                       </span>
                     </div>
                   </div>

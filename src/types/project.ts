@@ -90,12 +90,18 @@ export interface TimeWindowMetrics {
   qualityScore: number;
 }
 
+export interface VisualSignature {
+  rgbHistogram: number[];
+  dhash: number;
+}
+
 export interface ClipAnalysis {
   cacheKey: AnalysisCacheKey;
   windowSecs: number;
   windows: TimeWindowMetrics[];
   overallScore: number;
   meanAudioRmsDb: number | null;
+  visualSignature?: VisualSignature | null;
 }
 
 export type TrimMode = 'cleanEdges' | 'bestWindow';
@@ -140,6 +146,33 @@ export interface VarietyRules {
   preferWideOnLocationChange: boolean;
   burstWindowSecs: number;
 }
+
+export const VARIETY_PRESET_DEFAULTS: Record<VarietyPreset, VarietyRules> = {
+  calm: {
+    preset: 'calm',
+    similarityWeight: 0.25,
+    motionAlternationWeight: 0.2,
+    maxConsecutiveSameCameraLocation: 4,
+    preferWideOnLocationChange: true,
+    burstWindowSecs: 6.0,
+  },
+  balanced: {
+    preset: 'balanced',
+    similarityWeight: 0.5,
+    motionAlternationWeight: 0.4,
+    maxConsecutiveSameCameraLocation: 2,
+    preferWideOnLocationChange: true,
+    burstWindowSecs: 10.0,
+  },
+  dynamic: {
+    preset: 'dynamic',
+    similarityWeight: 0.85,
+    motionAlternationWeight: 0.75,
+    maxConsecutiveSameCameraLocation: 1,
+    preferWideOnLocationChange: true,
+    burstWindowSecs: 15.0,
+  },
+};
 
 export interface JlCutRules {
   enabled: boolean;
@@ -230,6 +263,7 @@ export interface CutPlan {
   totalDuration: RationalTime;
   entries: CutEntry[];
   excludedClipIds: string[];
+  skippedClipReasons?: Record<string, string>;
 }
 
 export interface Clip {
@@ -324,14 +358,7 @@ export function createDefaultCutRules(): CutRules {
       maxGainDb: 15.0,
     },
     seed: 42,
-    variety: {
-      preset: 'balanced',
-      similarityWeight: 0.5,
-      motionAlternationWeight: 0.4,
-      maxConsecutiveSameCameraLocation: 2,
-      preferWideOnLocationChange: true,
-      burstWindowSecs: 10.0,
-    },
+    variety: { ...VARIETY_PRESET_DEFAULTS.balanced },
     jlCuts: {
       enabled: false,
       defaultJFrames: 10,

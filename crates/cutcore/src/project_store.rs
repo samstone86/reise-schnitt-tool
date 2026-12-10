@@ -560,6 +560,7 @@ mod tests {
             }],
             overall_score: 0.85,
             mean_audio_rms_db: Some(-20.5),
+            visual_signature: None,
         }
     }
 
@@ -689,6 +690,7 @@ mod tests {
                 skip_or_move_reason: Some("Variety spacing".to_string()),
             }],
             excluded_clip_ids: vec!["clip-002".to_string()],
+            skipped_clip_reasons: std::collections::BTreeMap::new(),
         });
 
         let json = serde_json::to_string_pretty(&project).expect("serialize project");

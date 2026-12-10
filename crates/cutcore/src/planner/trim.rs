@@ -519,6 +519,7 @@ mod tests {
                 windows,
                 overall_score: 0.80,
                 mean_audio_rms_db: Some(-20.0),
+                visual_signature: None,
             })
         };
 

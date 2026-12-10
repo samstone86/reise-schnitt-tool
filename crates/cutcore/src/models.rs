@@ -4,6 +4,7 @@
 //! the TypeScript frontend contract. V1 project files (`schemaVersion: 1`) are
 //! migrated transparently to V2 via `project_store::migrate_project_v1_to_v2`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
@@ -107,16 +108,41 @@ pub struct VarietyRules {
     pub burst_window_secs: f64,
 }
 
+impl VarietyRules {
+    /// Returns the deterministic [`VarietyRules`] preset for `preset`.
+    pub fn from_preset(preset: VarietyPreset) -> Self {
+        match preset {
+            VarietyPreset::Calm => Self {
+                preset,
+                similarity_weight: 0.25,
+                motion_alternation_weight: 0.2,
+                max_consecutive_same_camera_location: 4,
+                prefer_wide_on_location_change: true,
+                burst_window_secs: 6.0,
+            },
+            VarietyPreset::Balanced => Self {
+                preset,
+                similarity_weight: 0.5,
+                motion_alternation_weight: 0.4,
+                max_consecutive_same_camera_location: 2,
+                prefer_wide_on_location_change: true,
+                burst_window_secs: 10.0,
+            },
+            VarietyPreset::Dynamic => Self {
+                preset,
+                similarity_weight: 0.85,
+                motion_alternation_weight: 0.75,
+                max_consecutive_same_camera_location: 1,
+                prefer_wide_on_location_change: true,
+                burst_window_secs: 15.0,
+            },
+        }
+    }
+}
+
 impl Default for VarietyRules {
     fn default() -> Self {
-        Self {
-            preset: VarietyPreset::Balanced,
-            similarity_weight: 0.5,
-            motion_alternation_weight: 0.4,
-            max_consecutive_same_camera_location: 2,
-            prefer_wide_on_location_change: true,
-            burst_window_secs: 10.0,
-        }
+        Self::from_preset(VarietyPreset::Balanced)
     }
 }
 
@@ -523,6 +549,16 @@ pub struct TimeWindowMetrics {
     pub quality_score: f32,
 }
 
+/// Compact visual fingerprint of a clip derived from its cached JPEG thumbnails.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VisualSignature {
+    /// L2-normalized 3-channel x 8-bin RGB color histogram (`[R0..R7, G0..G7, B0..B7]`).
+    pub rgb_histogram: [f32; 24],
+    /// 64-bit 8x8 horizontal-gradient perceptual difference hash (dHash).
+    pub dhash: u64,
+}
+
 /// Full analysis result for a single clip, persisted in `.cutcache/analysis/`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -537,6 +573,9 @@ pub struct ClipAnalysis {
     pub overall_score: f32,
     /// Mean audio RMS loudness across active windows in dBFS.
     pub mean_audio_rms_db: Option<f32>,
+    /// Optional visual similarity signature derived from cached JPEG thumbnails.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visual_signature: Option<VisualSignature>,
 }
 
 /// Strategy used to determine In/Out trim points for each clip.
@@ -759,4 +798,7 @@ pub struct CutPlan {
     pub entries: Vec<CutEntry>,
     /// Clip IDs excluded from the plan (rejected or below minimum duration).
     pub excluded_clip_ids: Vec<String>,
+    /// Short German explanations for clips excluded or skipped by the planner (e.g. burst-thinned).
+    #[serde(default)]
+    pub skipped_clip_reasons: BTreeMap<String, String>,
 }

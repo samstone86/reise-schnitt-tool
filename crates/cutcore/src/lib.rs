@@ -25,7 +25,7 @@ pub use models::{
     AnalysisCacheKey, AudioNormalizationRules, AudioTrimRules, CameraOffset, Clip, ClipAnalysis,
     ClipDecision, CutEntry, CutPlan, CutRules, GpsCoords, ImportSource, MediaMetadata, Orientation,
     ProjectFile, RationalTime, RejectionReason, SortOrder, TimeRange, TimeWindowMetrics,
-    TimelineSettings, TrimMode, CURRENT_SCHEMA_VERSION,
+    TimelineSettings, TrimMode, VisualSignature, CURRENT_SCHEMA_VERSION,
 };
 pub use peaks::AudioPeaks;
 pub use pipeline::{AnalysisProgress, ProbeProgress};

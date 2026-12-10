@@ -14,3 +14,4 @@ tracing.workspace = true
 chrono.workspace = true
 quick-xml.workspace = true
 rayon.workspace = true
+image.workspace = true

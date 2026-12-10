@@ -122,6 +122,7 @@ pub fn merge_and_score_analysis(
         windows,
         overall_score,
         mean_audio_rms_db,
+        visual_signature: None,
     }
 }
 

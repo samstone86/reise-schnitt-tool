@@ -18,6 +18,7 @@
 - Add Milestone 10 LGPL hardware preview proxies (`proxies.rs` with `h264_mf`/`h264_videotoolbox`/`libopenh264`/`mpeg4` and HDR→SDR tonemapping), cached audio peak arrays (`peaks.rs`), audio-only duration probing, and Tauri/Pinia IPC (`generate_proxies`, `get_clip_peaks`, `import_music_files`)
 - Add Milestone 11 DPR-sharp `<canvas>` timeline (`TimelineCanvas.vue`), dual-`<video>` ping-pong & Web Audio playback engine (`playbackEngine.ts` with J/K/L shuttle and ducking curve), and Step 4 (`Timeline & Musik`, `TimelineView.vue`) in the 5-step navigation shell
 - Add Milestone 12 interactive timeline editing (Trim, Slip, Reorder, J/L-cut audio drag, extensible `SnapSource` snapping with Alt-bypass), central Pinia Command-Pattern Undo/Redo (`timelineHistoryStore.ts`), lock-preserving cut plan recalculation (`recalculate_preserving_locked`, `save_cut_plan`, `recalculate_cut_plan`), alternatives sidebar, Sichten clip insertion, and Vitest unit tests in CI
+- Add Milestone 13 thumbnail visual similarity (`analysis/similarity.rs`: 3×8 RGB histogram + 64-bit dHash cached in `ClipAnalysis`), weighted variety planner (`planner/variety.rs`: GPS/time location clustering, burst thinning, camera/location streak limit, motion alternation, drone/wide opener, 3 presets), Tauri auto-signature population, and variety UI controls + skip/move reason badges in `RulesView.vue`, `ReviewView.vue`, and `TimelineView.vue`
 
 ### Changed
 - Rebrand application, identifiers, icons, CI artifacts, and documentation to **Leonardo PreCut** with a new custom app logo
