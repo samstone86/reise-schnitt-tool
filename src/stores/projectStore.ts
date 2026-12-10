@@ -10,6 +10,7 @@ import type {
   ClipDecision,
   CutPlan,
   CutRules,
+  ExportOptions,
   JobProgressEvent,
   MusicTrack,
   ProjectFile,
@@ -43,6 +44,7 @@ import {
   setClipDecisionIpc,
   updateCameraOffsetsIpc,
   updateCutRulesIpc,
+  updateExportOptionsIpc,
   updateMusicTracks as updateMusicTracksIpc,
   updateTimelineSettingsIpc,
 } from '@/services/tauri';
@@ -285,6 +287,18 @@ export const useProjectStore = defineStore('project', () => {
     } finally {
       busyLabel.value = null;
       isBusy.value = false;
+    }
+  }
+
+  async function updateExportOptions(exportOptions: ExportOptions): Promise<boolean> {
+    clearError();
+    try {
+      const updated = await updateExportOptionsIpc(exportOptions);
+      project.value = updated;
+      return true;
+    } catch (err) {
+      errorMessage.value = formatIpcError(err);
+      return false;
     }
   }
 
@@ -682,6 +696,7 @@ export const useProjectStore = defineStore('project', () => {
     saveProject,
     updateRules,
     updateTimeline,
+    updateExportOptions,
     refreshCameraSummaries,
     updateCameraOffsets,
     getCameraOffsetSecs,

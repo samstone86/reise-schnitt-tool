@@ -21,6 +21,7 @@ pub mod url_codec;
 
 pub use camera_sync::CameraGroupSummary;
 pub use error::{CutError, Result};
+pub use fcpxml::{export_fcpxml_v2, export_fcpxml_v2_to_file};
 pub use models::{
     AnalysisCacheKey, AudioNormalizationRules, AudioTrimRules, CameraOffset, Clip, ClipAnalysis,
     ClipDecision, CutEntry, CutPlan, CutRules, GpsCoords, ImportSource, MediaMetadata, Orientation,

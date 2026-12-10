@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, reactive, watch } from 'vue';
 import { useProjectStore } from '@/stores/projectStore';
 import { formatIpcError, pickFcpxmlSavePath } from '@/services/tauri';
-import type { RationalTime } from '@/types/project';
+import { createDefaultExportOptions, type ExportOptions, type RationalTime } from '@/types/project';
 
 interface ExportPreviewRow {
   key: string;
@@ -15,9 +15,24 @@ interface ExportPreviewRow {
   gainDb: number | null;
   speechProtected: boolean;
   endClickTrimmed: boolean;
+  hasJlCut: boolean;
 }
 
 const store = useProjectStore();
+
+const exportOptions = reactive<ExportOptions>(createDefaultExportOptions());
+
+watch(
+  () => store.project?.exportOptions,
+  (opts) => {
+    const source = opts ?? createDefaultExportOptions();
+    exportOptions.includeJlCuts = source.includeJlCuts;
+    exportOptions.includeMusic = source.includeMusic;
+    exportOptions.includeDucking = source.includeDucking;
+    exportOptions.duckingFallbackMode = source.duckingFallbackMode;
+  },
+  { immediate: true, deep: true },
+);
 
 function rationalToSecs(rt: RationalTime): number {
   if (rt.den === 0) {
@@ -107,6 +122,7 @@ const exportRows = computed<ExportPreviewRow[]>(() => {
         gainDb: entry.gainDb,
         speechProtected: entry.speechProtected,
         endClickTrimmed: entry.endClickTrimmed,
+        hasJlCut: (entry.jCutFrames ?? 0) > 0 || (entry.lCutFrames ?? 0) > 0,
       };
     });
   }
@@ -135,6 +151,7 @@ const exportRows = computed<ExportPreviewRow[]>(() => {
       gainDb: null,
       speechProtected: false,
       endClickTrimmed: false,
+      hasJlCut: false,
     };
   });
 });
@@ -155,10 +172,37 @@ const endClickTrimmedCount = computed(
 const normalizedClipCount = computed(
   () => exportRows.value.filter((row) => row.gainDb !== null).length,
 );
+const jlCutCount = computed(() => exportRows.value.filter((row) => row.hasJlCut).length);
+const musicTrackCount = computed(() => store.project?.musicTracks.length ?? 0);
 
 const canGenerateCutPlan = computed(() => store.hasProject && !store.isBusy);
 const canExport = computed(() => store.hasProject && exportRows.value.length > 0 && !store.isBusy);
 const canReveal = computed(() => store.lastExportPath !== null && !store.isBusy);
+
+function hasUnsyncedExportOptions(): boolean {
+  const saved = store.project?.exportOptions;
+  if (!saved) {
+    return true;
+  }
+  return (
+    saved.includeJlCuts !== exportOptions.includeJlCuts ||
+    saved.includeMusic !== exportOptions.includeMusic ||
+    saved.includeDucking !== exportOptions.includeDucking ||
+    saved.duckingFallbackMode !== exportOptions.duckingFallbackMode
+  );
+}
+
+async function handleExportOptionsChange(): Promise<void> {
+  if (!store.project) {
+    return;
+  }
+  await store.updateExportOptions({
+    includeJlCuts: exportOptions.includeJlCuts,
+    includeMusic: exportOptions.includeMusic,
+    includeDucking: exportOptions.includeDucking,
+    duckingFallbackMode: exportOptions.duckingFallbackMode,
+  });
+}
 
 async function handleGenerateCutPlan(): Promise<void> {
   if (!store.project) {
@@ -173,6 +217,17 @@ async function handleExportFcpxml(): Promise<void> {
   }
   store.clearError();
   try {
+    if (hasUnsyncedExportOptions()) {
+      const saved = await store.updateExportOptions({
+        includeJlCuts: exportOptions.includeJlCuts,
+        includeMusic: exportOptions.includeMusic,
+        includeDucking: exportOptions.includeDucking,
+        duckingFallbackMode: exportOptions.duckingFallbackMode,
+      });
+      if (!saved) {
+        return;
+      }
+    }
     const defaultName = buildDefaultExportFileName(store.project.name);
     const targetPath = await pickFcpxmlSavePath(defaultName);
     if (targetPath) {
@@ -269,6 +324,88 @@ async function handleRevealExport(): Promise<void> {
       </div>
     </div>
 
+    <!-- Export-Optionen (DaVinci Resolve 21) -->
+    <section class="card card-border bg-base-200">
+      <div class="card-body space-y-4">
+        <div>
+          <h2 class="card-title">Export-Optionen (DaVinci Resolve 21)</h2>
+          <p class="text-sm text-base-content/70">
+            Steuert, welche V2-Audio-Elemente (J/L-Cuts, Musikspur und Ducking) in die
+            <code>.fcpxml</code>-Datei geschrieben werden. Änderungen werden sofort im Projekt
+            gespeichert.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div class="space-y-3">
+            <label class="flex cursor-pointer items-center justify-between gap-4 py-1">
+              <span class="text-sm font-medium">J/L-Cuts exportieren</span>
+              <input
+                v-model="exportOptions.includeJlCuts"
+                type="checkbox"
+                class="toggle toggle-primary"
+                :disabled="!store.hasProject || store.isBusy"
+                @change="handleExportOptionsChange"
+              />
+            </label>
+
+            <label class="flex cursor-pointer items-center justify-between gap-4 py-1">
+              <span class="text-sm font-medium">Musikspur exportieren</span>
+              <input
+                v-model="exportOptions.includeMusic"
+                type="checkbox"
+                class="toggle toggle-primary"
+                :disabled="!store.hasProject || store.isBusy"
+                @change="handleExportOptionsChange"
+              />
+            </label>
+
+            <label class="flex cursor-pointer items-center justify-between gap-4 py-1">
+              <span
+                class="text-sm"
+                :class="{ 'text-base-content/50': !exportOptions.includeMusic }"
+              >
+                Automatisches Ducking exportieren
+              </span>
+              <input
+                v-model="exportOptions.includeDucking"
+                type="checkbox"
+                class="toggle toggle-accent"
+                :disabled="!store.hasProject || store.isBusy || !exportOptions.includeMusic"
+                @change="handleExportOptionsChange"
+              />
+            </label>
+          </div>
+
+          <fieldset class="fieldset min-w-0">
+            <legend class="fieldset-legend">Ducking-Modus (Resolve-Kompatibilität)</legend>
+            <select
+              v-model="exportOptions.duckingFallbackMode"
+              class="select select-bordered select-sm w-full"
+              :disabled="
+                !store.hasProject ||
+                store.isBusy ||
+                !exportOptions.includeMusic ||
+                !exportOptions.includeDucking
+              "
+              @change="handleExportOptionsChange"
+            >
+              <option value="keyframes">Keyframes (nativ – &lt;keyframeAnimation&gt;)</option>
+              <option value="segmented">Segmente + Marker (Resolve-Fallback)</option>
+              <option value="markersOnly">Nur Marker (manuelles Ducking in Resolve)</option>
+            </select>
+            <p class="text-xs leading-relaxed text-base-content/70">
+              Falls DaVinci Resolve 21 Free native FCPXML-Lautstärke-Keyframes
+              (<code>&lt;keyframeAnimation&gt;</code>) nicht übernimmt, wählen Sie
+              <strong>Segmente + Marker</strong> (teilt die Musikspur in abgesenkte Clips mit
+              statischem Pegel und setzt Timeline-Marker) oder <strong>Nur Marker</strong>, um die
+              Sprachstellen als Marker für manuelles Ducking in Fairlight zu markieren.
+            </p>
+          </fieldset>
+        </div>
+      </div>
+    </section>
+
     <!-- Export-Aktionen & Vorschau-Liste -->
     <section class="card card-border bg-base-200">
       <div class="card-body space-y-4">
@@ -326,6 +463,10 @@ async function handleRevealExport(): Promise<void> {
           <span class="badge badge-soft badge-neutral badge-sm">
             Pegel angepasst: {{ normalizedClipCount }}
           </span>
+          <span class="badge badge-soft badge-primary badge-sm"> J/L-Cuts: {{ jlCutCount }} </span>
+          <span class="badge badge-soft badge-secondary badge-sm">
+            Musiktracks: {{ musicTrackCount }}
+          </span>
         </div>
 
         <div
@@ -371,8 +512,11 @@ async function handleRevealExport(): Promise<void> {
                     >
                       Klick entfernt
                     </span>
+                    <span v-if="row.hasJlCut" class="badge badge-soft badge-primary badge-xs">
+                      J/L
+                    </span>
                     <span
-                      v-if="!row.speechProtected && !row.endClickTrimmed"
+                      v-if="!row.speechProtected && !row.endClickTrimmed && !row.hasJlCut"
                       class="text-xs text-base-content/50"
                     >
                       –

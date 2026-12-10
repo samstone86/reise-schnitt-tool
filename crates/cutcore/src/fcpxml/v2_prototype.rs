@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::Writer;
 
+use super::export::{clip_display_name, write_event, write_fade, write_marker};
 use crate::error::{CutError, Result};
 use crate::url_codec::path_to_file_url;
 
@@ -396,8 +397,8 @@ fn write_detached_audio_clip(
     vol.push_attribute(("amount", volume_amount));
     write_event(writer, Event::Empty(vol))?;
 
-    write_fade(writer, "fadeIn", fade_in)?;
-    write_fade(writer, "fadeOut", fade_out)?;
+    write_fade(writer, "fadeIn", fade_in, None)?;
+    write_fade(writer, "fadeOut", fade_out, None)?;
 
     write_event(writer, Event::End(BytesEnd::new("asset-clip")))
 }
@@ -450,8 +451,8 @@ fn write_keyframed_music_clip(
     write_event(writer, Event::End(BytesEnd::new("param")))?;
     write_event(writer, Event::End(BytesEnd::new("adjust-volume")))?;
 
-    write_fade(writer, "fadeIn", FADE_1_SEC)?;
-    write_fade(writer, "fadeOut", FADE_1_SEC)?;
+    write_fade(writer, "fadeIn", FADE_1_SEC, None)?;
+    write_fade(writer, "fadeOut", FADE_1_SEC, None)?;
 
     write_event(writer, Event::End(BytesEnd::new("asset-clip")))
 }
@@ -485,49 +486,10 @@ fn write_segmented_music_clip(
     vol.push_attribute(("amount", volume_amount));
     write_event(writer, Event::Empty(vol))?;
 
-    write_fade(writer, "fadeIn", fade_in)?;
-    write_fade(writer, "fadeOut", fade_out)?;
+    write_fade(writer, "fadeIn", fade_in, None)?;
+    write_fade(writer, "fadeOut", fade_out, None)?;
 
     write_event(writer, Event::End(BytesEnd::new("asset-clip")))
-}
-
-fn write_fade(writer: &mut Writer<Vec<u8>>, tag_name: &str, duration: &str) -> Result<()> {
-    let mut fade = BytesStart::new(tag_name);
-    fade.push_attribute(("duration", duration));
-    write_event(writer, Event::Empty(fade))
-}
-
-fn write_marker(
-    writer: &mut Writer<Vec<u8>>,
-    start: &str,
-    duration: &str,
-    value: &str,
-) -> Result<()> {
-    let mut marker = BytesStart::new("marker");
-    marker.push_attribute(("start", start));
-    marker.push_attribute(("duration", duration));
-    marker.push_attribute(("value", value));
-    write_event(writer, Event::Empty(marker))
-}
-
-fn write_event(writer: &mut Writer<Vec<u8>>, event: Event<'_>) -> Result<()> {
-    writer
-        .write_event(event)
-        .map_err(|err| CutError::FcpxmlExport(format!("XML writer error: {err}")))
-}
-
-fn clip_display_name(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-    let file_name = raw.rsplit(['/', '\\']).next().unwrap_or("");
-    let stem = match file_name.rsplit_once('.') {
-        Some((before, _)) if !before.is_empty() => before,
-        _ => file_name,
-    };
-    if stem.is_empty() {
-        "clip".to_string()
-    } else {
-        stem.to_string()
-    }
 }
 
 #[cfg(test)]

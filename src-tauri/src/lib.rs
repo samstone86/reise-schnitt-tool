@@ -14,11 +14,11 @@ use std::time::UNIX_EPOCH;
 
 use cutcore::analysis::evaluate_clip_decision;
 use cutcore::camera_sync::{normalize_camera_key, summarize_cameras, CameraGroupSummary};
-use cutcore::fcpxml::{export_fcpxml_to_file, import_fcpxml_file, ImportedClipRef};
+use cutcore::fcpxml::{export_fcpxml_v2_to_file, import_fcpxml_file, ImportedClipRef};
 use cutcore::import::{detect_dominant_timeline_settings, scan_folders_recursive};
 use cutcore::models::{
-    AnalysisCacheKey, CameraOffset, Clip, ClipDecision, CutPlan, CutRules, ImportSource,
-    MusicTrack, ProjectFile, SortOrder, TimelineSettings,
+    AnalysisCacheKey, CameraOffset, Clip, ClipDecision, CutPlan, CutRules, ExportOptions,
+    ImportSource, MusicTrack, ProjectFile, SortOrder, TimelineSettings,
 };
 use cutcore::peaks::{get_or_compute_audio_peaks, AudioPeaks};
 use cutcore::pipeline::{
@@ -278,6 +278,27 @@ async fn update_timeline_settings(
     })?;
 
     info!(name = %project.name, "Updated timeline settings");
+    Ok(project.clone())
+}
+
+/// Updates the active project's export options, persists the project, and returns the updated state.
+#[tauri::command]
+async fn update_export_options(
+    export_options: ExportOptions,
+    state: State<'_, AppState>,
+) -> Result<ProjectFile, String> {
+    let mut guard = state.project.lock().await;
+    let Some(project) = guard.as_mut() else {
+        return Err(NO_PROJECT_ERROR.to_string());
+    };
+
+    project.export_options = export_options;
+    project_store::save_project(project).map_err(|err| {
+        error!(error = %err, "Failed to save updated export options");
+        format!("Export-Optionen konnten nicht gespeichert werden: {err}")
+    })?;
+
+    info!(name = %project.name, "Updated export options");
     Ok(project.clone())
 }
 
@@ -1492,12 +1513,15 @@ async fn export_fcpxml(
     }
 
     let out_path = PathBuf::from(trimmed_output);
-    export_fcpxml_to_file(
+    export_fcpxml_v2_to_file(
         &out_path,
         &project.name,
         &project.timeline,
         &plan,
         &project.clips,
+        &project.music_tracks,
+        &project.rules.music,
+        &project.export_options,
     )
     .map_err(|err| {
         error!(error = %err, path = %out_path.display(), "Failed to export FCPXML");
@@ -1583,6 +1607,7 @@ pub fn run() {
             get_project_state,
             update_cut_rules,
             update_timeline_settings,
+            update_export_options,
             get_camera_summaries,
             update_camera_offsets,
             import_folders,

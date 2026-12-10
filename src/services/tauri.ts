@@ -9,6 +9,7 @@ import type {
   ClipDecision,
   CutPlan,
   CutRules,
+  ExportOptions,
   JobProgressEvent,
   MusicTrack,
   ProjectFile,
@@ -292,6 +293,11 @@ export async function updateCutRulesIpc(rules: CutRules): Promise<ProjectFile> {
 export async function updateTimelineSettingsIpc(timeline: TimelineSettings): Promise<ProjectFile> {
   assertTauriRuntime();
   return invoke<ProjectFile>('update_timeline_settings', { timeline });
+}
+
+export async function updateExportOptionsIpc(exportOptions: ExportOptions): Promise<ProjectFile> {
+  assertTauriRuntime();
+  return invoke<ProjectFile>('update_export_options', { exportOptions });
 }
 
 export async function getCameraSummariesIpc(): Promise<CameraGroupSummary[]> {
