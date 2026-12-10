@@ -243,9 +243,9 @@ export async function generateCutPlanIpc(): Promise<ProjectFile> {
   return invoke<ProjectFile>('generate_cut_plan');
 }
 
-export async function saveCutPlanIpc(cutPlan: CutPlan): Promise<ProjectFile> {
+export async function saveCutPlanIpc(cutPlan: CutPlan): Promise<void> {
   assertTauriRuntime();
-  return invoke<ProjectFile>('save_cut_plan', { cutPlan });
+  await invoke<void>('save_cut_plan', { cutPlan });
 }
 
 export async function recalculateCutPlanIpc(): Promise<ProjectFile> {
@@ -295,9 +295,9 @@ export async function updateTimelineSettingsIpc(timeline: TimelineSettings): Pro
   return invoke<ProjectFile>('update_timeline_settings', { timeline });
 }
 
-export async function updateExportOptionsIpc(exportOptions: ExportOptions): Promise<ProjectFile> {
+export async function updateExportOptionsIpc(exportOptions: ExportOptions): Promise<ExportOptions> {
   assertTauriRuntime();
-  return invoke<ProjectFile>('update_export_options', { exportOptions });
+  return invoke<ExportOptions>('update_export_options', { exportOptions });
 }
 
 export async function getCameraSummariesIpc(): Promise<CameraGroupSummary[]> {

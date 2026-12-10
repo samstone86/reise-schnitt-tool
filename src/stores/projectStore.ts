@@ -290,16 +290,45 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  let exportOptionsSavePromise: Promise<boolean> | null = null;
+  let pendingExportOptions: ExportOptions | null = null;
+
   async function updateExportOptions(exportOptions: ExportOptions): Promise<boolean> {
     clearError();
-    try {
-      const updated = await updateExportOptionsIpc(exportOptions);
-      project.value = updated;
-      return true;
-    } catch (err) {
-      errorMessage.value = formatIpcError(err);
-      return false;
+    const nextOptions: ExportOptions = { ...exportOptions };
+    if (project.value) {
+      project.value.exportOptions = nextOptions;
     }
+    if (!isTauri.value) {
+      return true;
+    }
+
+    pendingExportOptions = nextOptions;
+    if (exportOptionsSavePromise) {
+      return exportOptionsSavePromise;
+    }
+
+    exportOptionsSavePromise = (async () => {
+      let ok = true;
+      try {
+        while (pendingExportOptions !== null) {
+          const toSave = pendingExportOptions;
+          pendingExportOptions = null;
+          const saved = await updateExportOptionsIpc(toSave);
+          if (project.value && pendingExportOptions === null) {
+            project.value.exportOptions = saved;
+          }
+        }
+      } catch (err) {
+        errorMessage.value = formatIpcError(err);
+        ok = false;
+      } finally {
+        exportOptionsSavePromise = null;
+      }
+      return ok;
+    })();
+
+    return exportOptionsSavePromise;
   }
 
   async function refreshCameraSummaries(): Promise<void> {
@@ -620,10 +649,13 @@ export const useProjectStore = defineStore('project', () => {
     isBusy.value = true;
     busyLabel.value = 'FCPXML wird exportiert…';
     try {
+      const hadCutPlan = project.value?.lastCutPlan !== null;
       const exportedPath = await exportFcpxmlIpc(outputPath);
-      const refreshed = await getProjectStateIpc();
-      if (refreshed !== null) {
-        project.value = refreshed;
+      if (!hadCutPlan) {
+        const refreshed = await getProjectStateIpc();
+        if (refreshed !== null) {
+          project.value = refreshed;
+        }
       }
       lastExportPath.value = exportedPath;
       return exportedPath;

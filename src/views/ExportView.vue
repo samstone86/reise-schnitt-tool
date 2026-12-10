@@ -26,12 +26,20 @@ watch(
   () => store.project?.exportOptions,
   (opts) => {
     const source = opts ?? createDefaultExportOptions();
+    if (
+      exportOptions.includeJlCuts === source.includeJlCuts &&
+      exportOptions.includeMusic === source.includeMusic &&
+      exportOptions.includeDucking === source.includeDucking &&
+      exportOptions.duckingFallbackMode === source.duckingFallbackMode
+    ) {
+      return;
+    }
     exportOptions.includeJlCuts = source.includeJlCuts;
     exportOptions.includeMusic = source.includeMusic;
     exportOptions.includeDucking = source.includeDucking;
     exportOptions.duckingFallbackMode = source.duckingFallbackMode;
   },
-  { immediate: true, deep: true },
+  { immediate: true },
 );
 
 function rationalToSecs(rt: RationalTime): number {

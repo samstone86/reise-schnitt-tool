@@ -281,25 +281,36 @@ async fn update_timeline_settings(
     Ok(project.clone())
 }
 
-/// Updates the active project's export options, persists the project, and returns the updated state.
+/// Updates the active project's export options, persists the project on a blocking worker,
+/// and returns the saved [`ExportOptions`] (avoiding a full multi-megabyte project IPC roundtrip).
 #[tauri::command]
 async fn update_export_options(
     export_options: ExportOptions,
     state: State<'_, AppState>,
-) -> Result<ProjectFile, String> {
-    let mut guard = state.project.lock().await;
-    let Some(project) = guard.as_mut() else {
-        return Err(NO_PROJECT_ERROR.to_string());
+) -> Result<ExportOptions, String> {
+    let (snapshot, saved_options, project_name) = {
+        let mut guard = state.project.lock().await;
+        let Some(project) = guard.as_mut() else {
+            return Err(NO_PROJECT_ERROR.to_string());
+        };
+
+        project.export_options = export_options.clone();
+        (project.clone(), export_options, project.name.clone())
     };
 
-    project.export_options = export_options;
-    project_store::save_project(project).map_err(|err| {
-        error!(error = %err, "Failed to save updated export options");
-        format!("Export-Optionen konnten nicht gespeichert werden: {err}")
-    })?;
+    tokio::task::spawn_blocking(move || project_store::save_project(&snapshot))
+        .await
+        .map_err(|err| {
+            error!(error = %err, "Background save for export options failed");
+            format!("Export-Optionen konnten nicht gespeichert werden: {err}")
+        })?
+        .map_err(|err| {
+            error!(error = %err, "Failed to save updated export options");
+            format!("Export-Optionen konnten nicht gespeichert werden: {err}")
+        })?;
 
-    info!(name = %project.name, "Updated export options");
-    Ok(project.clone())
+    info!(name = %project_name, "Updated export options");
+    Ok(saved_options)
 }
 
 /// Returns per-camera summary statistics and full-hour timezone offset suggestions
@@ -1336,33 +1347,43 @@ async fn generate_cut_plan(state: State<'_, AppState>) -> Result<ProjectFile, St
 }
 
 /// Persists an updated [`CutPlan`] (e.g. after manual reordering, trimming, or locking)
-/// on the active project and returns the updated project state.
+/// on the active project without returning the full multi-megabyte project over IPC.
 #[tauri::command]
-async fn save_cut_plan(
-    cut_plan: CutPlan,
-    state: State<'_, AppState>,
-) -> Result<ProjectFile, String> {
-    let mut guard = state.project.lock().await;
-    let Some(project) = guard.as_mut() else {
-        return Err(NO_PROJECT_ERROR.to_string());
-    };
-
+async fn save_cut_plan(cut_plan: CutPlan, state: State<'_, AppState>) -> Result<(), String> {
     let entries = cut_plan.entries.len();
     let locked = cut_plan.entries.iter().filter(|e| e.locked).count();
 
-    project.last_cut_plan = Some(cut_plan);
-    project_store::save_project(project).map_err(|err| {
-        error!(
-            error = %err,
-            dir = %project.project_dir.display(),
-            "Failed to save project after updating cut plan"
-        );
-        format!("Schnittplan konnte nicht gespeichert werden: {err}")
-    })?;
+    let (snapshot, project_name, project_dir) = {
+        let mut guard = state.project.lock().await;
+        let Some(project) = guard.as_mut() else {
+            return Err(NO_PROJECT_ERROR.to_string());
+        };
 
-    info!(name = %project.name, entries, locked, "Saved cut plan");
+        project.last_cut_plan = Some(cut_plan);
+        (
+            project.clone(),
+            project.name.clone(),
+            project.project_dir.clone(),
+        )
+    };
 
-    Ok(project.clone())
+    tokio::task::spawn_blocking(move || project_store::save_project(&snapshot))
+        .await
+        .map_err(|err| {
+            error!(error = %err, "Background save for cut plan failed");
+            format!("Schnittplan konnte nicht gespeichert werden: {err}")
+        })?
+        .map_err(|err| {
+            error!(
+                error = %err,
+                dir = %project_dir.display(),
+                "Failed to save project after updating cut plan"
+            );
+            format!("Schnittplan konnte nicht gespeichert werden: {err}")
+        })?;
+
+    info!(name = %project_name, entries, locked, "Saved cut plan");
+    Ok(())
 }
 
 /// Recalculates the active project's cut plan while preserving any locked entries,
