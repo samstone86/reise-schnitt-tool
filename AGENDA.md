@@ -14,7 +14,7 @@
 - [x] **M9 – Kamera-Zeitversatz-Korrektur**: Kamera-Erkennung (Hersteller/Modell), `±HH:MM:SS`-Offset pro Projekt, Vollstunden-Vorschlag, 2-Clips-gleichzeitig-Abgleich, chronologische Sortierung.
 - [x] **M10 – LGPL-Hardware-Proxies & Audio-Peak-Arrays**: LGPL-konforme Hardware-H.264-Proxies (`h264_mf` / `h264_videotoolbox` + Software-Fallback, HDR→SDR), gecachte Audio-Peaks (~50 Peaks/s) für Clips & Musik.
 - [x] **M11 – Canvas-Timeline & Dual-Video-Wiedergabe**: `<canvas>`-Timeline (300+ Clips, Zoom/Scroll/Playhead, Thumbnails, Audio-Peaks, Sprachmarkierung, Ducking-Kurve), Dual-`<video>` + Web Audio API, J/K/L/Leertaste.
-- [ ] **M12 – Interaktive Schnittbearbeitung & Undo/Redo**: Trim + erweiterbares Snapping, Slip, Drag-Reorder, Austauschen/Einfügen/Entfernen, Sperren + *Neu berechnen*, zentrales Command-Pattern Undo/Redo + Vitest.
+- [x] **M12 – Interaktive Schnittbearbeitung & Undo/Redo**: Trim + erweiterbares Snapping, Slip, Drag-Reorder, Austauschen/Einfügen/Entfernen, Sperren + *Neu berechnen*, zentrales Command-Pattern Undo/Redo + Vitest.
 - [ ] **M13 – Abwechslungsregeln & Thumbnail-Ähnlichkeit**: RGB-Histogramm + dHash aus den 5 gecachten Thumbnails, Kamera-/GPS-Clustering, Ruhe/Bewegung-Wechsel, Serien-Ausdünnung, Ortswechsel-Einstieg, 3 Presets.
 - [ ] **M14 – J/L-Cuts, Musikspur & Automatisches Ducking**: Globale & per-Schnitt J/L-Cuts mit Sprachschutz, Anti-Klick-Fades, mehrere Musikdateien mit Crossfade, Ducking-Rampen & Lücken-Überbrückung.
 - [ ] **M15 – Erweiterter FCPXML-Export, Fallbacks & Abnahme**: J/L-Lanes, Musikspur, Keyframes/Fades, Segment-Fallback + FCPXML-`<marker>`, Export-Optionen, `< 2 s`-Performance bei 300 Clips, CI & Doku.

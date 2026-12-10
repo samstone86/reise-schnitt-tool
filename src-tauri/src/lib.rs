@@ -17,14 +17,14 @@ use cutcore::camera_sync::{normalize_camera_key, summarize_cameras, CameraGroupS
 use cutcore::fcpxml::{export_fcpxml_to_file, import_fcpxml_file, ImportedClipRef};
 use cutcore::import::{detect_dominant_timeline_settings, scan_folders_recursive};
 use cutcore::models::{
-    AnalysisCacheKey, CameraOffset, Clip, ClipDecision, CutRules, ImportSource, MusicTrack,
-    ProjectFile, SortOrder, TimelineSettings,
+    AnalysisCacheKey, CameraOffset, Clip, ClipDecision, CutPlan, CutRules, ImportSource,
+    MusicTrack, ProjectFile, SortOrder, TimelineSettings,
 };
 use cutcore::peaks::{get_or_compute_audio_peaks, AudioPeaks};
 use cutcore::pipeline::{
     analyze_clips as run_analyze_clips, probe_and_thumbnail_clips, AnalysisProgress, ProbeProgress,
 };
-use cutcore::planner::generate_cut_plan as build_cut_plan;
+use cutcore::planner::{generate_cut_plan as build_cut_plan, recalculate_preserving_locked};
 use cutcore::probe::probe_audio_duration;
 use cutcore::project_store;
 use cutcore::proxies::{generate_proxies_for_cut_plan, ProxyGenerationResult, ProxyProgress};
@@ -1202,6 +1202,94 @@ async fn generate_cut_plan(state: State<'_, AppState>) -> Result<ProjectFile, St
     Ok(project.clone())
 }
 
+/// Persists an updated [`CutPlan`] (e.g. after manual reordering, trimming, or locking)
+/// on the active project and returns the updated project state.
+#[tauri::command]
+pub async fn save_cut_plan(
+    cut_plan: CutPlan,
+    state: State<'_, AppState>,
+) -> Result<ProjectFile, String> {
+    let mut guard = state.project.lock().await;
+    let Some(project) = guard.as_mut() else {
+        return Err(NO_PROJECT_ERROR.to_string());
+    };
+
+    let entries = cut_plan.entries.len();
+    let locked = cut_plan.entries.iter().filter(|e| e.locked).count();
+
+    project.last_cut_plan = Some(cut_plan);
+    project_store::save_project(project).map_err(|err| {
+        error!(
+            error = %err,
+            dir = %project.project_dir.display(),
+            "Failed to save project after updating cut plan"
+        );
+        format!("Schnittplan konnte nicht gespeichert werden: {err}")
+    })?;
+
+    info!(name = %project.name, entries, locked, "Saved cut plan");
+
+    Ok(project.clone())
+}
+
+/// Recalculates the active project's cut plan while preserving any locked entries,
+/// persists the project, and returns the updated project state.
+#[tauri::command]
+pub async fn recalculate_cut_plan(state: State<'_, AppState>) -> Result<ProjectFile, String> {
+    let mut guard = state.project.lock().await;
+    let Some(project) = guard.as_mut() else {
+        return Err(NO_PROJECT_ERROR.to_string());
+    };
+
+    let existing_with_locks = project
+        .last_cut_plan
+        .as_ref()
+        .filter(|plan| plan.entries.iter().any(|entry| entry.locked));
+
+    let plan_result = if let Some(existing) = existing_with_locks {
+        recalculate_preserving_locked(
+            &project.clips,
+            existing,
+            &project.rules,
+            &project.timeline,
+            &project.camera_offsets,
+        )
+    } else {
+        build_cut_plan(project)
+    };
+
+    let plan = plan_result.map_err(|err| {
+        error!(error = %err, name = %project.name, "Failed to recalculate cut plan");
+        format!("Schnittplan konnte nicht neu berechnet werden: {err}")
+    })?;
+
+    let entries = plan.entries.len();
+    let locked = plan.entries.iter().filter(|e| e.locked).count();
+    let excluded = plan.excluded_clip_ids.len();
+    let total_duration = plan.total_duration;
+
+    project.last_cut_plan = Some(plan);
+    project_store::save_project(project).map_err(|err| {
+        error!(
+            error = %err,
+            dir = %project.project_dir.display(),
+            "Failed to save project after cut plan recalculation"
+        );
+        format!("Projekt konnte nach der Neuberechnung nicht gespeichert werden: {err}")
+    })?;
+
+    info!(
+        name = %project.name,
+        entries,
+        locked,
+        excluded,
+        ?total_duration,
+        "Recalculated cut plan"
+    );
+
+    Ok(project.clone())
+}
+
 /// Exports the active project's cut plan (generating one if none exists yet) as FCPXML to `output_path`.
 #[tauri::command]
 async fn export_fcpxml(
@@ -1393,6 +1481,8 @@ pub fn run() {
             import_music_files,
             set_clip_decision,
             generate_cut_plan,
+            save_cut_plan,
+            recalculate_cut_plan,
             import_fcpxml,
             export_fcpxml,
             reveal_in_folder,

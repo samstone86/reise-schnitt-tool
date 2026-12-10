@@ -7,6 +7,7 @@ import type {
   CameraGroupSummary,
   CameraOffset,
   ClipDecision,
+  CutPlan,
   CutRules,
   JobProgressEvent,
   ProjectFile,
@@ -233,6 +234,16 @@ export async function setClipDecisionIpc(
 export async function generateCutPlanIpc(): Promise<ProjectFile> {
   assertTauriRuntime();
   return invoke<ProjectFile>('generate_cut_plan');
+}
+
+export async function saveCutPlanIpc(cutPlan: CutPlan): Promise<ProjectFile> {
+  assertTauriRuntime();
+  return invoke<ProjectFile>('save_cut_plan', { cutPlan });
+}
+
+export async function recalculateCutPlanIpc(): Promise<ProjectFile> {
+  assertTauriRuntime();
+  return invoke<ProjectFile>('recalculate_cut_plan');
 }
 
 export async function exportFcpxmlIpc(outputPath: string): Promise<string> {

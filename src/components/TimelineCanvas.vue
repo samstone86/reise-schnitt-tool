@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { rationalToFrames, secondsToFrames, snapTime, type SnapResult } from '@/services/snapping';
 import { toThumbnailUrl } from '@/services/tauri';
 import type {
   AudioPeaks,
@@ -16,21 +17,52 @@ export interface DuckingPoint {
   gainLinear: number;
 }
 
-const props = defineProps<{
-  cutPlan: CutPlan | null;
-  clipsById: Record<string, Clip>;
-  musicTracks: MusicTrack[];
-  musicRules?: MusicRules;
-  audioPeaksById: Record<string, AudioPeaks>;
-  currentTimeSecs: number;
-  selectedEntryIndex: number | null;
-  duckingCurve?: DuckingPoint[];
-}>();
+const props = withDefaults(
+  defineProps<{
+    cutPlan: CutPlan | null;
+    clipsById: Record<string, Clip>;
+    musicTracks: MusicTrack[];
+    musicRules?: MusicRules;
+    audioPeaksById: Record<string, AudioPeaks>;
+    currentTimeSecs: number;
+    selectedEntryIndex: number | null;
+    duckingCurve?: DuckingPoint[];
+    editMode?: 'select' | 'slip';
+    fpsNum?: number;
+    fpsDen?: number;
+  }>(),
+  {
+    musicRules: undefined,
+    duckingCurve: undefined,
+    editMode: 'select',
+    fpsNum: 30,
+    fpsDen: 1,
+  },
+);
 
 const emit = defineEmits<{
   seek: [timeSecs: number];
   'select-entry': [index: number | null];
   'request-peaks': [targetId: string];
+  'trim-entry': [
+    payload: {
+      entryIndex: number;
+      newInFrames: number;
+      newOutFrames: number;
+      minBoundFrames: number;
+      maxBoundFrames: number;
+    },
+  ];
+  'slip-entry': [
+    payload: {
+      entryIndex: number;
+      deltaFrames: number;
+      minBoundFrames: number;
+      maxBoundFrames: number;
+    },
+  ];
+  'reorder-entry': [payload: { fromIndex: number; toIndex: number }];
+  'adjust-jl-cut': [payload: { entryIndex: number; jCutFrames: number; lCutFrames: number }];
 }>();
 
 interface ThemePalette {
@@ -88,6 +120,75 @@ const VIDEO_TOP = RULER_HEIGHT;
 const AUDIO_TOP = VIDEO_TOP + VIDEO_HEIGHT;
 const MUSIC_TOP = AUDIO_TOP + AUDIO_HEIGHT;
 
+const EDGE_HIT_PX = 8;
+const PLAYHEAD_HIT_PX = 7;
+const REORDER_DRAG_THRESHOLD_PX = 5;
+const MAX_JL_CUT_FRAMES = 120;
+
+type HitTarget =
+  | { kind: 'gutter' }
+  | { kind: 'playhead' }
+  | { kind: 'ruler' }
+  | { kind: 'video-trim-in'; entryIndex: number }
+  | { kind: 'video-trim-out'; entryIndex: number }
+  | { kind: 'video-body'; entryIndex: number }
+  | { kind: 'audio-j-edge'; entryIndex: number }
+  | { kind: 'audio-l-edge'; entryIndex: number }
+  | { kind: 'audio-body'; entryIndex: number }
+  | { kind: 'empty' };
+
+type DragState =
+  | { kind: 'scrub' }
+  | {
+      kind: 'trim-in' | 'trim-out';
+      entryIndex: number;
+      startX: number;
+      origStartSecs: number;
+      origEndSecs: number;
+      origInFrames: number;
+      origOutFrames: number;
+      minBoundFrames: number;
+      maxBoundFrames: number;
+      currentInFrames: number;
+      currentOutFrames: number;
+      ghostStartSecs: number;
+      ghostEndSecs: number;
+      deltaFrames: number;
+      snapResult: SnapResult | null;
+    }
+  | {
+      kind: 'slip';
+      entryIndex: number;
+      startX: number;
+      origInFrames: number;
+      origOutFrames: number;
+      minBoundFrames: number;
+      maxBoundFrames: number;
+      deltaFrames: number;
+    }
+  | {
+      kind: 'reorder';
+      fromIndex: number;
+      toIndex: number;
+      insertSlot: number;
+      startX: number;
+      currentX: number;
+      pointerOffsetPx: number;
+      blockWidthPx: number;
+      isDragging: boolean;
+    }
+  | {
+      kind: 'jl-j' | 'jl-l';
+      entryIndex: number;
+      startX: number;
+      origJFrames: number;
+      origLFrames: number;
+      currentJFrames: number;
+      currentLFrames: number;
+      maxJFrames: number;
+      maxLFrames: number;
+    };
+
 const FALLBACK_THEME: ThemePalette = {
   base100: '#0d131f',
   base200: '#151d2e',
@@ -109,6 +210,12 @@ const viewportWidth = ref(800);
 const pixelsPerSec = ref(DEFAULT_PPS);
 const scrollLeftSecs = ref(0);
 const isScrubbing = ref(false);
+const canvasCursor = ref('default');
+const isShiftHeld = ref(false);
+
+let dragState: DragState | null = null;
+let hoverTarget: HitTarget = { kind: 'empty' };
+let lastPointerCoords: { x: number; y: number } | null = null;
 
 const thumbnailCache = new Map<string, HTMLImageElement>();
 const thumbnailFailed = new Set<string>();
@@ -159,13 +266,23 @@ function formatTimecode(secs: number, fps: number, showFrames: boolean): string 
   return `${pad2(minutes)}:${pad2(seconds)}`;
 }
 
-const timelineFps = computed(() => {
+const activeFpsNum = computed(() => {
   const tl = props.cutPlan?.timeline;
-  if (!tl || tl.fpsNum <= 0 || tl.fpsDen <= 0) {
-    return 25;
+  if (tl && tl.fpsNum > 0 && tl.fpsDen > 0) {
+    return tl.fpsNum;
   }
-  return tl.fpsNum / tl.fpsDen;
+  return props.fpsNum > 0 ? props.fpsNum : 30;
 });
+
+const activeFpsDen = computed(() => {
+  const tl = props.cutPlan?.timeline;
+  if (tl && tl.fpsNum > 0 && tl.fpsDen > 0) {
+    return tl.fpsDen;
+  }
+  return props.fpsDen > 0 ? props.fpsDen : 1;
+});
+
+const timelineFps = computed(() => activeFpsNum.value / activeFpsDen.value);
 
 const cutPlanDurationSecs = computed(() => {
   if (!props.cutPlan) {
@@ -1134,6 +1251,300 @@ function drawTrackHeaders(ctx: CanvasRenderingContext2D): void {
   ctx.restore();
 }
 
+function formatSignedFrames(deltaFrames: number): string {
+  if (deltaFrames > 0) {
+    return `+${deltaFrames}f`;
+  }
+  return `${deltaFrames}f`;
+}
+
+function drawClampedTooltipBadge(
+  ctx: CanvasRenderingContext2D,
+  label: string,
+  anchorX: number,
+  y: number,
+  width: number,
+  bgColor: string,
+  textColor: string,
+): void {
+  ctx.save();
+  ctx.font = '600 9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  const approxW = ctx.measureText(label).width + 8;
+  ctx.restore();
+  const clampedX = clamp(
+    anchorX - approxW / 2,
+    GUTTER_WIDTH + 4,
+    Math.max(GUTTER_WIDTH + 4, width - approxW - 4),
+  );
+  drawBadge(ctx, label, clampedX, y, bgColor, textColor);
+}
+
+function drawEditOverlay(ctx: CanvasRenderingContext2D, width: number): void {
+  const entries = resolvedEntries.value;
+  const videoBlockY = VIDEO_TOP + 5;
+  const videoBlockH = VIDEO_HEIGHT - 10;
+  const audioBlockY = AUDIO_TOP + 5;
+  const audioBlockH = AUDIO_HEIGHT - 10;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(GUTTER_WIDTH, RULER_HEIGHT, width - GUTTER_WIDTH, CANVAS_HEIGHT - RULER_HEIGHT);
+  ctx.clip();
+
+  // Subtle hover handle affordance when idle
+  if (!dragState) {
+    if (hoverTarget.kind === 'video-trim-in' || hoverTarget.kind === 'video-trim-out') {
+      const item = entries[hoverTarget.entryIndex];
+      if (item) {
+        const edgeX =
+          hoverTarget.kind === 'video-trim-in'
+            ? timeToX(item.startSecs) + 1.5
+            : timeToX(item.endSecs) - 3.5;
+        ctx.fillStyle = theme.accent;
+        ctx.globalAlpha = 0.85;
+        ctx.beginPath();
+        ctx.roundRect(edgeX, videoBlockY + 6, 2.5, videoBlockH - 12, 1.5);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+    } else if (hoverTarget.kind === 'audio-j-edge' || hoverTarget.kind === 'audio-l-edge') {
+      const item = entries[hoverTarget.entryIndex];
+      if (item) {
+        const edgeX =
+          hoverTarget.kind === 'audio-j-edge'
+            ? timeToX(item.audioStartSecs) + 1.5
+            : timeToX(item.audioEndSecs) - 3.5;
+        ctx.fillStyle = theme.info;
+        ctx.globalAlpha = 0.9;
+        ctx.beginPath();
+        ctx.roundRect(edgeX, audioBlockY + 6, 2.5, audioBlockH - 12, 1.5);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (dragState.kind === 'trim-in' || dragState.kind === 'trim-out') {
+    const gx0 = timeToX(dragState.ghostStartSecs);
+    const gx1 = timeToX(dragState.ghostEndSecs);
+    const gw = Math.max(2, gx1 - gx0 - 1);
+
+    // Ghost outline of trimmed video block
+    ctx.fillStyle = theme.primary;
+    ctx.globalAlpha = 0.22;
+    ctx.beginPath();
+    ctx.roundRect(gx0, videoBlockY, gw, videoBlockH, 5);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.strokeStyle = theme.accent;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.roundRect(gx0 + 0.5, videoBlockY + 0.5, Math.max(1, gw - 1), videoBlockH - 1, 5);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Active edge handle bar
+    const handleX = dragState.kind === 'trim-in' ? gx0 : gx0 + gw - 3;
+    ctx.fillStyle = theme.accent;
+    ctx.fillRect(handleX, videoBlockY + 2, 3, videoBlockH - 4);
+
+    // Vertical dashed snap guide line
+    if (dragState.snapResult?.snapped && dragState.snapResult.snapPointSecs !== null) {
+      const snapX = Math.round(timeToX(dragState.snapResult.snapPointSecs)) + 0.5;
+      ctx.strokeStyle = theme.info;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(snapX, RULER_HEIGHT);
+      ctx.lineTo(snapX, CANVAS_HEIGHT);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Frame-delta tooltip
+    const prefix = dragState.kind === 'trim-in' ? 'In' : 'Out';
+    const label = `${prefix} ${formatSignedFrames(dragState.deltaFrames)}`;
+    const anchorX = dragState.kind === 'trim-in' ? gx0 : gx1;
+    drawClampedTooltipBadge(
+      ctx,
+      label,
+      anchorX,
+      videoBlockY + 4,
+      width,
+      theme.accent,
+      theme.base100,
+    );
+  } else if (dragState.kind === 'slip') {
+    const item = entries[dragState.entryIndex];
+    if (item) {
+      const x0 = timeToX(item.startSecs);
+      const x1 = timeToX(item.endSecs);
+      const w = Math.max(2, x1 - x0 - 1);
+
+      ctx.fillStyle = theme.info;
+      ctx.globalAlpha = 0.2;
+      ctx.beginPath();
+      ctx.roundRect(x0, videoBlockY, w, videoBlockH, 5);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      ctx.strokeStyle = theme.info;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(x0 + 0.5, videoBlockY + 0.5, Math.max(1, w - 1), videoBlockH - 1, 5);
+      ctx.stroke();
+
+      const label = `Slip ${formatSignedFrames(dragState.deltaFrames)}`;
+      drawClampedTooltipBadge(
+        ctx,
+        label,
+        (x0 + x1) * 0.5,
+        videoBlockY + videoBlockH / 2 - 7,
+        width,
+        theme.info,
+        theme.base100,
+      );
+    }
+  } else if (dragState.kind === 'reorder' && dragState.isDragging) {
+    const origItem = entries[dragState.fromIndex];
+    if (origItem) {
+      // Dim original slot
+      const ox0 = timeToX(origItem.startSecs);
+      const ox1 = timeToX(origItem.endSecs);
+      const ow = Math.max(2, ox1 - ox0 - 1);
+      ctx.fillStyle = theme.base100;
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath();
+      ctx.roundRect(ox0, videoBlockY, ow, videoBlockH, 5);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      // Translucent ghost block following pointer
+      const ghostX = dragState.currentX - dragState.pointerOffsetPx;
+      const ghostW = dragState.blockWidthPx;
+      ctx.fillStyle = theme.accent;
+      ctx.globalAlpha = 0.22;
+      ctx.beginPath();
+      ctx.roundRect(ghostX, videoBlockY, ghostW, videoBlockH, 5);
+      ctx.fill();
+      ctx.globalAlpha = 0.9;
+      ctx.strokeStyle = theme.accent;
+      ctx.lineWidth = 1.75;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.roundRect(ghostX + 0.5, videoBlockY + 0.5, Math.max(1, ghostW - 1), videoBlockH - 1, 5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+
+      if (ghostW >= 32) {
+        ctx.font = '500 10.5px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+        ctx.fillStyle = theme.baseContent;
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+        drawTruncatedText(
+          ctx,
+          origItem.fileName,
+          ghostX + 6,
+          videoBlockY + videoBlockH / 2,
+          ghostW - 12,
+        );
+      }
+
+      // Crisp vertical accent insertion bar at target boundary
+      if (dragState.toIndex !== dragState.fromIndex && entries.length > 0) {
+        let boundarySecs = 0;
+        if (dragState.insertSlot < entries.length) {
+          boundarySecs = entries[dragState.insertSlot]?.startSecs ?? 0;
+        } else {
+          boundarySecs = entries[entries.length - 1]?.endSecs ?? 0;
+        }
+        const barX = Math.round(timeToX(boundarySecs)) + 0.5;
+        ctx.strokeStyle = theme.accent;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(barX, VIDEO_TOP + 2);
+        ctx.lineTo(barX, AUDIO_TOP - 2);
+        ctx.stroke();
+
+        // Top & bottom indicator caps
+        ctx.fillStyle = theme.accent;
+        ctx.beginPath();
+        ctx.moveTo(barX - 4, VIDEO_TOP + 2);
+        ctx.lineTo(barX + 4, VIDEO_TOP + 2);
+        ctx.lineTo(barX, VIDEO_TOP + 7);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(barX - 4, AUDIO_TOP - 2);
+        ctx.lineTo(barX + 4, AUDIO_TOP - 2);
+        ctx.lineTo(barX, AUDIO_TOP - 7);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+  } else if (dragState.kind === 'jl-j' || dragState.kind === 'jl-l') {
+    const item = entries[dragState.entryIndex];
+    if (item) {
+      const fps = timelineFps.value;
+      const liveAudioStart = item.startSecs - dragState.currentJFrames / fps;
+      const liveAudioEnd = item.endSecs + dragState.currentLFrames / fps;
+      const ax0 = timeToX(liveAudioStart);
+      const ax1 = timeToX(liveAudioEnd);
+      const aw = Math.max(2, ax1 - ax0 - 1);
+      const vx0 = timeToX(item.startSecs);
+      const vx1 = timeToX(item.endSecs);
+
+      // Live audio block highlight
+      ctx.fillStyle = theme.info;
+      ctx.globalAlpha = 0.25;
+      ctx.beginPath();
+      ctx.roundRect(ax0, audioBlockY, aw, audioBlockH, 4);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      ctx.strokeStyle = theme.info;
+      ctx.lineWidth = 1.75;
+      ctx.beginPath();
+      ctx.roundRect(ax0 + 0.5, audioBlockY + 0.5, Math.max(1, aw - 1), audioBlockH - 1, 4);
+      ctx.stroke();
+
+      // Dashed video cut-boundary line inside audio block
+      const cutX = dragState.kind === 'jl-j' ? vx0 : vx1;
+      ctx.strokeStyle = theme.info;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 2]);
+      ctx.beginPath();
+      ctx.moveTo(Math.round(cutX) + 0.5, audioBlockY);
+      ctx.lineTo(Math.round(cutX) + 0.5, audioBlockY + audioBlockH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const label =
+        dragState.kind === 'jl-j'
+          ? `J:${dragState.currentJFrames}f`
+          : `L:${dragState.currentLFrames}f`;
+      const anchorX = dragState.kind === 'jl-j' ? ax0 : ax1;
+      drawClampedTooltipBadge(
+        ctx,
+        label,
+        anchorX,
+        audioBlockY + 4,
+        width,
+        theme.info,
+        theme.base100,
+      );
+    }
+  }
+
+  ctx.restore();
+}
+
 function drawPlayhead(ctx: CanvasRenderingContext2D, width: number): void {
   const x = timeToX(props.currentTimeSecs);
   if (x < GUTTER_WIDTH - 8 || x > width + 8) {
@@ -1229,6 +1640,7 @@ function drawCanvas(): void {
   }
 
   drawMusicTrack(ctx, width, visibleStart, visibleEnd);
+  drawEditOverlay(ctx, width);
   drawTrackHeaders(ctx);
   drawPlayhead(ctx, width);
 }
@@ -1274,18 +1686,187 @@ function scrollToTime(timeSecs: number): void {
   scheduleDraw();
 }
 
-function hitTestVideoEntry(timeSecs: number): number | null {
-  const entries = resolvedEntries.value;
-  for (let i = 0; i < entries.length; i += 1) {
-    const item = entries[i];
-    if (!item) {
-      continue;
-    }
-    if (timeSecs >= item.startSecs && timeSecs <= item.endSecs) {
-      return item.index;
-    }
+function getEntrySourceBoundsFrames(item: ResolvedEntry): {
+  inFrames: number;
+  outFrames: number;
+  durationFrames: number;
+  minBoundFrames: number;
+  maxBoundFrames: number;
+} {
+  const fpsN = activeFpsNum.value;
+  const fpsD = activeFpsDen.value;
+  const inFrames = Math.max(0, rationalToFrames(item.entry.inPoint, fpsN, fpsD));
+  const durationFrames = Math.max(1, rationalToFrames(item.entry.duration, fpsN, fpsD));
+  const outFrames = inFrames + durationFrames;
+
+  const clipDurationSecs = item.clip?.metadata?.durationSecs;
+  const minBoundFrames = 0;
+  const rawMax =
+    clipDurationSecs !== undefined && Number.isFinite(clipDurationSecs) && clipDurationSecs > 0
+      ? secondsToFrames(clipDurationSecs, fpsN, fpsD)
+      : outFrames;
+  const maxBoundFrames = Math.max(rawMax, outFrames);
+
+  return {
+    inFrames,
+    outFrames,
+    durationFrames,
+    minBoundFrames,
+    maxBoundFrames,
+  };
+}
+
+function hitTestCanvas(x: number, y: number): HitTarget {
+  if (x < GUTTER_WIDTH) {
+    return { kind: 'gutter' };
   }
-  return null;
+
+  if (y >= 0 && y < RULER_HEIGHT) {
+    const playheadX = timeToX(props.currentTimeSecs);
+    if (Math.abs(x - playheadX) <= PLAYHEAD_HIT_PX) {
+      return { kind: 'playhead' };
+    }
+    return { kind: 'ruler' };
+  }
+
+  const entries = resolvedEntries.value;
+  if (entries.length === 0) {
+    return { kind: 'empty' };
+  }
+
+  const visibleStart = scrollLeftSecs.value;
+  const visibleEnd = scrollLeftSecs.value + timelineViewportWidth.value / pixelsPerSec.value;
+  const startIdx = findFirstVisibleEntryIndex(entries, visibleStart);
+
+  if (y >= VIDEO_TOP && y < AUDIO_TOP) {
+    for (let i = startIdx; i < entries.length; i += 1) {
+      const item = entries[i];
+      if (!item) {
+        continue;
+      }
+      if (item.startSecs > visibleEnd) {
+        break;
+      }
+      const x0 = timeToX(item.startSecs);
+      const x1 = timeToX(item.endSecs);
+      if (x < x0 || x > x1) {
+        continue;
+      }
+      const blockW = Math.max(2, x1 - x0 - 1);
+      const edgeZone = Math.min(EDGE_HIT_PX, blockW * 0.35);
+      if (x <= x0 + edgeZone) {
+        return { kind: 'video-trim-in', entryIndex: item.index };
+      }
+      if (x >= x1 - 1 - edgeZone) {
+        return { kind: 'video-trim-out', entryIndex: item.index };
+      }
+      return { kind: 'video-body', entryIndex: item.index };
+    }
+    return { kind: 'empty' };
+  }
+
+  if (y >= AUDIO_TOP && y < MUSIC_TOP) {
+    // Collect visible audio candidates; prefer selected entry, then top-most (last drawn)
+    const candidates: ResolvedEntry[] = [];
+    for (let i = startIdx; i < entries.length; i += 1) {
+      const item = entries[i];
+      if (!item) {
+        continue;
+      }
+      if (item.audioStartSecs > visibleEnd) {
+        break;
+      }
+      if (item.audioEndSecs < visibleStart) {
+        continue;
+      }
+      const ax0 = timeToX(item.audioStartSecs);
+      const ax1 = timeToX(item.audioEndSecs);
+      if (x >= ax0 - 2 && x <= ax1 + 2) {
+        candidates.push(item);
+      }
+    }
+
+    if (candidates.length > 0) {
+      // Check selected entry first, then iterate backwards (top-most drawn)
+      const ordered = [...candidates].sort((a, b) => {
+        if (a.index === props.selectedEntryIndex) return -1;
+        if (b.index === props.selectedEntryIndex) return 1;
+        return b.index - a.index;
+      });
+      for (const item of ordered) {
+        const ax0 = timeToX(item.audioStartSecs);
+        const ax1 = timeToX(item.audioEndSecs);
+        const audioW = Math.max(2, ax1 - ax0 - 1);
+        const edgeZone = Math.min(EDGE_HIT_PX, audioW * 0.35);
+        if (x <= ax0 + edgeZone) {
+          return { kind: 'audio-j-edge', entryIndex: item.index };
+        }
+        if (x >= ax1 - 1 - edgeZone) {
+          return { kind: 'audio-l-edge', entryIndex: item.index };
+        }
+        return { kind: 'audio-body', entryIndex: item.index };
+      }
+    }
+    return { kind: 'empty' };
+  }
+
+  return { kind: 'empty' };
+}
+
+function cursorForHit(hit: HitTarget, shiftKey: boolean): string {
+  switch (hit.kind) {
+    case 'playhead':
+      return 'col-resize';
+    case 'ruler':
+      return 'pointer';
+    case 'video-trim-in':
+    case 'video-trim-out':
+    case 'audio-j-edge':
+    case 'audio-l-edge':
+      return 'ew-resize';
+    case 'video-body':
+      return props.editMode === 'slip' || shiftKey ? 'ew-resize' : 'grab';
+    case 'audio-body':
+      return 'pointer';
+    case 'gutter':
+    case 'empty':
+      return 'default';
+  }
+}
+
+function cursorForDrag(drag: DragState): string {
+  switch (drag.kind) {
+    case 'scrub':
+      return 'col-resize';
+    case 'trim-in':
+    case 'trim-out':
+    case 'slip':
+    case 'jl-j':
+    case 'jl-l':
+      return 'ew-resize';
+    case 'reorder':
+      return drag.isDragging ? 'grabbing' : 'grab';
+  }
+}
+
+function isSameHitTarget(a: HitTarget, b: HitTarget): boolean {
+  if (a.kind !== b.kind) {
+    return false;
+  }
+  if ('entryIndex' in a && 'entryIndex' in b) {
+    return a.entryIndex === b.entryIndex;
+  }
+  return true;
+}
+
+function refreshHoverAt(x: number, y: number, shiftKey: boolean): void {
+  const nextHit = hitTestCanvas(x, y);
+  const changed = !isSameHitTarget(hoverTarget, nextHit);
+  hoverTarget = nextHit;
+  canvasCursor.value = cursorForHit(nextHit, shiftKey);
+  if (changed) {
+    scheduleDraw();
+  }
 }
 
 function getCanvasPointerCoords(event: PointerEvent): { x: number; y: number } {
@@ -1305,37 +1886,379 @@ function onPointerDown(event: PointerEvent): void {
     return;
   }
   const { x, y } = getCanvasPointerCoords(event);
+  lastPointerCoords = { x, y };
+  isShiftHeld.value = event.shiftKey;
+
   if (x < GUTTER_WIDTH) {
     return;
   }
 
-  const timeSecs = xToTime(x);
-  isScrubbing.value = true;
-  canvasRef.value?.setPointerCapture(event.pointerId);
+  const hit = hitTestCanvas(x, y);
+  const entries = resolvedEntries.value;
 
-  emit('seek', timeSecs);
-
-  if (y >= VIDEO_TOP && y < AUDIO_TOP) {
-    const hitIndex = hitTestVideoEntry(timeSecs);
-    emit('select-entry', hitIndex);
-  }
-}
-
-function onPointerMove(event: PointerEvent): void {
-  if (!isScrubbing.value) {
+  if (hit.kind === 'video-trim-in' || hit.kind === 'video-trim-out') {
+    const item = entries[hit.entryIndex];
+    if (!item) {
+      return;
+    }
+    emit('select-entry', item.index);
+    const bounds = getEntrySourceBoundsFrames(item);
+    dragState = {
+      kind: hit.kind === 'video-trim-in' ? 'trim-in' : 'trim-out',
+      entryIndex: item.index,
+      startX: x,
+      origStartSecs: item.startSecs,
+      origEndSecs: item.endSecs,
+      origInFrames: bounds.inFrames,
+      origOutFrames: bounds.outFrames,
+      minBoundFrames: bounds.minBoundFrames,
+      maxBoundFrames: bounds.maxBoundFrames,
+      currentInFrames: bounds.inFrames,
+      currentOutFrames: bounds.outFrames,
+      ghostStartSecs: item.startSecs,
+      ghostEndSecs: item.endSecs,
+      deltaFrames: 0,
+      snapResult: null,
+    };
+    canvasCursor.value = cursorForDrag(dragState);
+    canvasRef.value?.setPointerCapture(event.pointerId);
+    scheduleDraw();
     return;
   }
-  const { x } = getCanvasPointerCoords(event);
+
+  if (hit.kind === 'video-body') {
+    const item = entries[hit.entryIndex];
+    if (!item) {
+      return;
+    }
+    emit('select-entry', item.index);
+    const bounds = getEntrySourceBoundsFrames(item);
+
+    if (props.editMode === 'slip' || event.shiftKey) {
+      dragState = {
+        kind: 'slip',
+        entryIndex: item.index,
+        startX: x,
+        origInFrames: bounds.inFrames,
+        origOutFrames: bounds.outFrames,
+        minBoundFrames: bounds.minBoundFrames,
+        maxBoundFrames: bounds.maxBoundFrames,
+        deltaFrames: 0,
+      };
+    } else {
+      const x0 = timeToX(item.startSecs);
+      const x1 = timeToX(item.endSecs);
+      dragState = {
+        kind: 'reorder',
+        fromIndex: item.index,
+        toIndex: item.index,
+        insertSlot: item.index,
+        startX: x,
+        currentX: x,
+        pointerOffsetPx: x - x0,
+        blockWidthPx: Math.max(8, x1 - x0 - 1),
+        isDragging: false,
+      };
+    }
+    canvasCursor.value = cursorForDrag(dragState);
+    canvasRef.value?.setPointerCapture(event.pointerId);
+    scheduleDraw();
+    return;
+  }
+
+  if (hit.kind === 'audio-j-edge' || hit.kind === 'audio-l-edge') {
+    const item = entries[hit.entryIndex];
+    if (!item) {
+      return;
+    }
+    emit('select-entry', item.index);
+    const bounds = getEntrySourceBoundsFrames(item);
+    const origJFrames = Math.max(0, item.entry.jCutFrames ?? 0);
+    const origLFrames = Math.max(0, item.entry.lCutFrames ?? 0);
+    const timelineStartFrames = secondsToFrames(
+      item.startSecs,
+      activeFpsNum.value,
+      activeFpsDen.value,
+    );
+    const availablePreRoll = Math.max(0, bounds.inFrames - bounds.minBoundFrames);
+    const availablePostRoll = Math.max(0, bounds.maxBoundFrames - bounds.outFrames);
+    const maxJFrames = Math.max(
+      origJFrames,
+      Math.min(MAX_JL_CUT_FRAMES, availablePreRoll, timelineStartFrames),
+    );
+    const maxLFrames = Math.max(origLFrames, Math.min(MAX_JL_CUT_FRAMES, availablePostRoll));
+
+    dragState = {
+      kind: hit.kind === 'audio-j-edge' ? 'jl-j' : 'jl-l',
+      entryIndex: item.index,
+      startX: x,
+      origJFrames,
+      origLFrames,
+      currentJFrames: origJFrames,
+      currentLFrames: origLFrames,
+      maxJFrames,
+      maxLFrames,
+    };
+    canvasCursor.value = cursorForDrag(dragState);
+    canvasRef.value?.setPointerCapture(event.pointerId);
+    scheduleDraw();
+    return;
+  }
+
+  // Ruler, playhead, audio body, or empty area -> playhead scrubbing
+  if (hit.kind === 'audio-body') {
+    emit('select-entry', hit.entryIndex);
+  }
+  dragState = { kind: 'scrub' };
+  isScrubbing.value = true;
+  canvasCursor.value = cursorForDrag(dragState);
+  canvasRef.value?.setPointerCapture(event.pointerId);
   emit('seek', xToTime(x));
 }
 
-function onPointerUp(event: PointerEvent): void {
-  if (!isScrubbing.value) {
+function onPointerMove(event: PointerEvent): void {
+  const { x, y } = getCanvasPointerCoords(event);
+  lastPointerCoords = { x, y };
+  isShiftHeld.value = event.shiftKey;
+
+  if (!dragState) {
+    refreshHoverAt(x, y, event.shiftKey);
     return;
   }
+
+  const pps = pixelsPerSec.value;
+  const fpsN = activeFpsNum.value;
+  const fpsD = activeFpsDen.value;
+  const fps = fpsN / fpsD;
+
+  if (dragState.kind === 'scrub') {
+    emit('seek', xToTime(x));
+    return;
+  }
+
+  if (dragState.kind === 'trim-in' || dragState.kind === 'trim-out') {
+    const deltaSecsRaw = (x - dragState.startX) / pps;
+    const rawEdgeTimeSecs =
+      dragState.kind === 'trim-in'
+        ? dragState.origStartSecs + deltaSecsRaw
+        : dragState.origEndSecs + deltaSecsRaw;
+
+    const snap = props.cutPlan
+      ? snapTime(
+          rawEdgeTimeSecs,
+          {
+            cutPlan: props.cutPlan,
+            clipsById: props.clipsById,
+            playheadSecs: props.currentTimeSecs,
+            excludeEntryIndex: dragState.entryIndex,
+          },
+          {
+            thresholdSecs: 10 / pps,
+            disabled: event.altKey,
+          },
+        )
+      : null;
+
+    const effectiveEdgeTimeSecs = snap?.snapped ? snap.snappedTimeSecs : rawEdgeTimeSecs;
+
+    if (dragState.kind === 'trim-in') {
+      const effectiveDeltaSecs = effectiveEdgeTimeSecs - dragState.origStartSecs;
+      const deltaFramesRaw = secondsToFrames(effectiveDeltaSecs, fpsN, fpsD);
+      const newInFrames = clamp(
+        dragState.origInFrames + deltaFramesRaw,
+        dragState.minBoundFrames,
+        dragState.origOutFrames - 1,
+      );
+      dragState.currentInFrames = newInFrames;
+      dragState.currentOutFrames = dragState.origOutFrames;
+      dragState.deltaFrames = newInFrames - dragState.origInFrames;
+      dragState.ghostStartSecs = dragState.origStartSecs + dragState.deltaFrames / fps;
+      dragState.ghostEndSecs = dragState.origEndSecs;
+      dragState.snapResult =
+        snap?.snapped && Math.abs(dragState.ghostStartSecs - snap.snappedTimeSecs) < 1 / fps + 1e-4
+          ? snap
+          : null;
+    } else {
+      const effectiveDeltaSecs = effectiveEdgeTimeSecs - dragState.origEndSecs;
+      const deltaFramesRaw = secondsToFrames(effectiveDeltaSecs, fpsN, fpsD);
+      const newOutFrames = clamp(
+        dragState.origOutFrames + deltaFramesRaw,
+        dragState.origInFrames + 1,
+        dragState.maxBoundFrames,
+      );
+      dragState.currentInFrames = dragState.origInFrames;
+      dragState.currentOutFrames = newOutFrames;
+      dragState.deltaFrames = newOutFrames - dragState.origOutFrames;
+      dragState.ghostStartSecs = dragState.origStartSecs;
+      dragState.ghostEndSecs = dragState.origEndSecs + dragState.deltaFrames / fps;
+      dragState.snapResult =
+        snap?.snapped && Math.abs(dragState.ghostEndSecs - snap.snappedTimeSecs) < 1 / fps + 1e-4
+          ? snap
+          : null;
+    }
+
+    scheduleDraw();
+    return;
+  }
+
+  if (dragState.kind === 'slip') {
+    const deltaSecs = (x - dragState.startX) / pps;
+    const rawDeltaFrames = secondsToFrames(deltaSecs, fpsN, fpsD);
+    const minDelta = dragState.minBoundFrames - dragState.origInFrames;
+    const maxDelta = dragState.maxBoundFrames - dragState.origOutFrames;
+    dragState.deltaFrames = clamp(rawDeltaFrames, minDelta, maxDelta);
+    scheduleDraw();
+    return;
+  }
+
+  if (dragState.kind === 'reorder') {
+    dragState.currentX = x;
+    if (!dragState.isDragging && Math.abs(x - dragState.startX) > REORDER_DRAG_THRESHOLD_PX) {
+      dragState.isDragging = true;
+      canvasCursor.value = cursorForDrag(dragState);
+    }
+    if (dragState.isDragging) {
+      const entries = resolvedEntries.value;
+      let insertSlot = entries.length;
+      for (let i = 0; i < entries.length; i += 1) {
+        const item = entries[i];
+        if (!item) {
+          continue;
+        }
+        const midX = timeToX((item.startSecs + item.endSecs) * 0.5);
+        if (x < midX) {
+          insertSlot = i;
+          break;
+        }
+      }
+      dragState.insertSlot = insertSlot;
+      if (insertSlot === dragState.fromIndex || insertSlot === dragState.fromIndex + 1) {
+        dragState.toIndex = dragState.fromIndex;
+      } else if (insertSlot < dragState.fromIndex) {
+        dragState.toIndex = insertSlot;
+      } else {
+        dragState.toIndex = insertSlot - 1;
+      }
+      scheduleDraw();
+    }
+    return;
+  }
+
+  if (dragState.kind === 'jl-j' || dragState.kind === 'jl-l') {
+    const deltaSecs = (x - dragState.startX) / pps;
+    const deltaFrames = secondsToFrames(deltaSecs, fpsN, fpsD);
+    if (dragState.kind === 'jl-j') {
+      dragState.currentJFrames = clamp(
+        dragState.origJFrames - deltaFrames,
+        0,
+        dragState.maxJFrames,
+      );
+    } else {
+      dragState.currentLFrames = clamp(
+        dragState.origLFrames + deltaFrames,
+        0,
+        dragState.maxLFrames,
+      );
+    }
+    scheduleDraw();
+  }
+}
+
+function finishDrag(event: PointerEvent, cancelled: boolean): void {
+  const active = dragState;
+  if (!active) {
+    return;
+  }
+  dragState = null;
   isScrubbing.value = false;
+
   if (canvasRef.value?.hasPointerCapture(event.pointerId)) {
     canvasRef.value.releasePointerCapture(event.pointerId);
+  }
+
+  const { x, y } = getCanvasPointerCoords(event);
+
+  if (!cancelled) {
+    if (active.kind === 'trim-in' || active.kind === 'trim-out') {
+      if (
+        active.currentInFrames !== active.origInFrames ||
+        active.currentOutFrames !== active.origOutFrames
+      ) {
+        emit('trim-entry', {
+          entryIndex: active.entryIndex,
+          newInFrames: active.currentInFrames,
+          newOutFrames: active.currentOutFrames,
+          minBoundFrames: active.minBoundFrames,
+          maxBoundFrames: active.maxBoundFrames,
+        });
+      }
+    } else if (active.kind === 'slip') {
+      if (active.deltaFrames !== 0) {
+        emit('slip-entry', {
+          entryIndex: active.entryIndex,
+          deltaFrames: active.deltaFrames,
+          minBoundFrames: active.minBoundFrames,
+          maxBoundFrames: active.maxBoundFrames,
+        });
+      }
+    } else if (active.kind === 'reorder') {
+      if (active.isDragging && active.toIndex !== active.fromIndex) {
+        emit('reorder-entry', {
+          fromIndex: active.fromIndex,
+          toIndex: active.toIndex,
+        });
+      } else if (!active.isDragging) {
+        emit('seek', xToTime(x));
+      }
+    } else if (active.kind === 'jl-j' || active.kind === 'jl-l') {
+      if (
+        active.currentJFrames !== active.origJFrames ||
+        active.currentLFrames !== active.origLFrames
+      ) {
+        emit('adjust-jl-cut', {
+          entryIndex: active.entryIndex,
+          jCutFrames: active.currentJFrames,
+          lCutFrames: active.currentLFrames,
+        });
+      }
+    }
+  }
+
+  refreshHoverAt(x, y, event.shiftKey);
+  scheduleDraw();
+}
+
+function onPointerUp(event: PointerEvent): void {
+  finishDrag(event, false);
+}
+
+function onPointerCancel(event: PointerEvent): void {
+  finishDrag(event, true);
+}
+
+function onPointerLeave(): void {
+  lastPointerCoords = null;
+  if (!dragState) {
+    const hadHover = hoverTarget.kind !== 'empty';
+    hoverTarget = { kind: 'empty' };
+    canvasCursor.value = 'default';
+    if (hadHover) {
+      scheduleDraw();
+    }
+  }
+}
+
+function onWindowKeyChange(event: KeyboardEvent): void {
+  if (event.key !== 'Shift') {
+    return;
+  }
+  const nextShift = event.shiftKey;
+  if (nextShift === isShiftHeld.value) {
+    return;
+  }
+  isShiftHeld.value = nextShift;
+  if (!dragState && lastPointerCoords) {
+    refreshHoverAt(lastPointerCoords.x, lastPointerCoords.y, nextShift);
   }
 }
 
@@ -1395,6 +2318,15 @@ watch(
 );
 
 watch(
+  () => props.editMode,
+  () => {
+    if (!dragState && lastPointerCoords) {
+      refreshHoverAt(lastPointerCoords.x, lastPointerCoords.y, isShiftHeld.value);
+    }
+  },
+);
+
+watch(
   () => [
     props.cutPlan,
     props.clipsById,
@@ -1426,6 +2358,8 @@ watch(
 
 onMounted(() => {
   resolveThemeColors();
+  window.addEventListener('keydown', onWindowKeyChange);
+  window.addEventListener('keyup', onWindowKeyChange);
   const wrapper = canvasWrapperRef.value;
   if (wrapper) {
     viewportWidth.value = Math.max(200, Math.floor(wrapper.clientWidth));
@@ -1452,6 +2386,9 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   isUnmounted = true;
+  dragState = null;
+  window.removeEventListener('keydown', onWindowKeyChange);
+  window.removeEventListener('keyup', onWindowKeyChange);
   if (rafId !== null) {
     window.cancelAnimationFrame(rafId);
     rafId = null;
@@ -1528,11 +2465,13 @@ defineExpose({
     >
       <canvas
         ref="canvasRef"
-        class="block h-full w-full cursor-pointer touch-none"
+        class="block h-full w-full touch-none"
+        :style="{ cursor: canvasCursor }"
         @pointerdown="onPointerDown"
         @pointermove="onPointerMove"
         @pointerup="onPointerUp"
-        @pointercancel="onPointerUp"
+        @pointercancel="onPointerCancel"
+        @pointerleave="onPointerLeave"
         @wheel="onWheel"
       />
     </div>

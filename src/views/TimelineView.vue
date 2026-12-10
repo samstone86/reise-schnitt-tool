@@ -2,15 +2,69 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import TimelineCanvas from '@/components/TimelineCanvas.vue';
 import { computeDuckingCurve, PlaybackEngine, type PlaybackState } from '@/services/playbackEngine';
-import { formatIpcError, pickMusicFiles } from '@/services/tauri';
-import { useProjectStore } from '@/stores/projectStore';
-import type { Clip, CutPlan, MusicRules, MusicTrack } from '@/types/project';
+import { formatIpcError, pickMusicFiles, toThumbnailUrl } from '@/services/tauri';
+import { normalizeCameraKey, useProjectStore } from '@/stores/projectStore';
+import {
+  createAdjustJlCutCommand,
+  createInsertClipCommand,
+  createRemoveEntryCommand,
+  createReorderEntryCommand,
+  createReplaceClipCommand,
+  createSlipEntryCommand,
+  createToggleLockCommand,
+  createTrimEntryCommand,
+  useTimelineHistoryStore,
+} from '@/stores/timelineHistoryStore';
+import type { Clip, CutEntry, CutPlan, MusicRules, MusicTrack } from '@/types/project';
+
+type EditMode = 'select' | 'slip';
+
+interface TrimEntryPayload {
+  entryIndex: number;
+  newInFrames: number;
+  newOutFrames: number;
+  minBoundFrames: number;
+  maxBoundFrames: number;
+}
+
+interface SlipEntryPayload {
+  entryIndex: number;
+  deltaFrames: number;
+  minBoundFrames: number;
+  maxBoundFrames: number;
+}
+
+interface ReorderEntryPayload {
+  fromIndex: number;
+  toIndex: number;
+}
+
+interface AdjustJlCutPayload {
+  entryIndex: number;
+  jCutFrames: number;
+  lCutFrames: number;
+}
+
+interface AlternativeCandidate {
+  clip: Clip;
+  fileName: string;
+  cameraLabel: string;
+  thumbnailUrl: string;
+  scorePercent: number | null;
+  hasVarietyBonus: boolean;
+  rankScore: number;
+}
+
+const VARIETY_CAMERA_BONUS = 0.15;
 
 const store = useProjectStore();
+const history = useTimelineHistoryStore();
 
 const videoARef = ref<HTMLVideoElement | null>(null);
 const videoBRef = ref<HTMLVideoElement | null>(null);
 const selectedEntryIndex = ref<number | null>(null);
+const editMode = ref<EditMode>('select');
+const showAlternatives = ref<boolean>(false);
 
 const playbackState = ref<PlaybackState>({
   isPlaying: false,
@@ -50,12 +104,89 @@ const duckingCurve = computed(() =>
   computeDuckingCurve(cutPlan.value, clipsById.value, musicRules.value),
 );
 
-const timelineFps = computed(() => {
+const fpsNum = computed(() => {
   const tl = cutPlan.value?.timeline;
-  if (!tl || tl.fpsNum <= 0 || tl.fpsDen <= 0) {
-    return 25;
+  return tl && tl.fpsNum > 0 ? tl.fpsNum : 25;
+});
+
+const fpsDen = computed(() => {
+  const tl = cutPlan.value?.timeline;
+  return tl && tl.fpsDen > 0 ? tl.fpsDen : 1;
+});
+
+const timelineFps = computed(() => fpsNum.value / fpsDen.value);
+
+const selectedEntry = computed<CutEntry | null>(() => {
+  const plan = cutPlan.value;
+  const idx = selectedEntryIndex.value;
+  if (!plan || idx === null || idx < 0 || idx >= plan.entries.length) {
+    return null;
   }
-  return tl.fpsNum / tl.fpsDen;
+  return plan.entries[idx] ?? null;
+});
+
+const isSelectedLocked = computed(() => Boolean(selectedEntry.value?.locked));
+
+const undoTooltip = computed(() =>
+  history.lastUndoLabel ? `${history.lastUndoLabel} (Strg+Z)` : 'Rückgängig (Strg+Z)',
+);
+
+const redoTooltip = computed(() =>
+  history.lastRedoLabel ? `${history.lastRedoLabel} (Strg+Shift+Z)` : 'Wiederholen (Strg+Shift+Z)',
+);
+
+const alternativeCandidates = computed<AlternativeCandidate[]>(() => {
+  const clips = store.project?.clips ?? [];
+  const plan = cutPlan.value;
+  const currentClipId = selectedEntry.value?.clipId ?? null;
+
+  const adjacentCameras = new Set<string>();
+  if (plan && selectedEntryIndex.value !== null) {
+    const prevEntry = plan.entries[selectedEntryIndex.value - 1];
+    const nextEntry = plan.entries[selectedEntryIndex.value + 1];
+    for (const neighbor of [prevEntry, nextEntry]) {
+      if (!neighbor) {
+        continue;
+      }
+      const neighborModel = clipsById.value[neighbor.clipId]?.metadata?.cameraModel?.trim();
+      if (neighborModel) {
+        adjacentCameras.add(normalizeCameraKey(neighborModel));
+      }
+    }
+  }
+
+  const candidates: AlternativeCandidate[] = [];
+  for (const clip of clips) {
+    if (clip.decision === 'rejected' || clip.id === currentClipId) {
+      continue;
+    }
+    const baseScore = clip.analysis?.overallScore ?? 0;
+    const rawCamera = clip.metadata?.cameraModel?.trim() ?? '';
+    const cameraLabel = normalizeCameraKey(rawCamera);
+    const hasVarietyBonus =
+      adjacentCameras.size > 0 && rawCamera.length > 0 && !adjacentCameras.has(cameraLabel);
+    const rankScore = baseScore + (hasVarietyBonus ? VARIETY_CAMERA_BONUS : 0);
+    const firstThumb = clip.thumbnails[0] ?? '';
+
+    candidates.push({
+      clip,
+      fileName: extractFileName(clip.sourcePath),
+      cameraLabel,
+      thumbnailUrl: firstThumb ? toThumbnailUrl(firstThumb) : '',
+      scorePercent: clip.analysis ? Math.round(clip.analysis.overallScore * 100) : null,
+      hasVarietyBonus,
+      rankScore,
+    });
+  }
+
+  candidates.sort((a, b) => {
+    if (b.rankScore !== a.rankScore) {
+      return b.rankScore - a.rankScore;
+    }
+    return a.fileName.localeCompare(b.fileName);
+  });
+
+  return candidates;
 });
 
 const uniqueCutPlanClipIds = computed<string[]>(() => {
@@ -172,6 +303,106 @@ function handleRequestPeaks(targetId: string): void {
   void store.loadAudioPeaks(targetId);
 }
 
+function handleTrimEntry(payload: TrimEntryPayload): void {
+  history.execute(
+    createTrimEntryCommand(
+      payload.entryIndex,
+      payload.newInFrames,
+      payload.newOutFrames,
+      payload.minBoundFrames,
+      payload.maxBoundFrames,
+      fpsNum.value,
+      fpsDen.value,
+    ),
+  );
+}
+
+function handleSlipEntry(payload: SlipEntryPayload): void {
+  history.execute(
+    createSlipEntryCommand(
+      payload.entryIndex,
+      payload.deltaFrames,
+      payload.minBoundFrames,
+      payload.maxBoundFrames,
+      fpsNum.value,
+      fpsDen.value,
+    ),
+  );
+}
+
+function handleReorderEntry(payload: ReorderEntryPayload): void {
+  history.execute(
+    createReorderEntryCommand(payload.fromIndex, payload.toIndex, fpsNum.value, fpsDen.value),
+  );
+  if (selectedEntryIndex.value === payload.fromIndex) {
+    selectedEntryIndex.value = payload.toIndex;
+  }
+}
+
+function handleAdjustJlCut(payload: AdjustJlCutPayload): void {
+  history.execute(
+    createAdjustJlCutCommand(payload.entryIndex, payload.jCutFrames, payload.lCutFrames),
+  );
+}
+
+function handleToggleLockSelected(): void {
+  if (selectedEntryIndex.value === null) {
+    return;
+  }
+  history.execute(createToggleLockCommand(selectedEntryIndex.value));
+}
+
+function handleRemoveSelectedEntry(): void {
+  const idx = selectedEntryIndex.value;
+  if (idx === null) {
+    return;
+  }
+  history.execute(createRemoveEntryCommand(idx, fpsNum.value, fpsDen.value));
+  const nextCount = cutPlan.value?.entries.length ?? 0;
+  if (nextCount === 0 || idx >= nextCount) {
+    selectedEntryIndex.value = null;
+  }
+}
+
+function handleReplaceWithCandidate(clip: Clip): void {
+  const idx = selectedEntryIndex.value;
+  const timeline = cutPlan.value?.timeline ?? store.project?.timeline;
+  if (idx === null || !timeline) {
+    return;
+  }
+  history.execute(createReplaceClipCommand(idx, clip, timeline));
+}
+
+function handleInsertCandidate(clip: Clip): void {
+  const plan = cutPlan.value;
+  const timeline = plan?.timeline ?? store.project?.timeline;
+  if (!plan || !timeline) {
+    return;
+  }
+  const insertIndex =
+    selectedEntryIndex.value !== null ? selectedEntryIndex.value + 1 : plan.entries.length;
+  history.execute(createInsertClipCommand(clip, insertIndex, timeline));
+  selectedEntryIndex.value = insertIndex;
+}
+
+async function handleRecalculateCutPlan(): Promise<void> {
+  await store.recalculateCutPlan();
+  history.clear();
+}
+
+function scoreBadgeClass(scorePercent: number | null): string {
+  if (scorePercent === null) {
+    return 'badge-ghost';
+  }
+  if (scorePercent >= 70) {
+    return 'badge-success badge-soft';
+  }
+  if (scorePercent >= 40) {
+    return 'badge-warning badge-soft';
+  }
+  return 'badge-error badge-soft';
+}
+
 function toggleClipAudioMute(): void {
   engine.setClipAudioMuted(!playbackState.value.clipAudioMuted);
 }
@@ -192,10 +423,37 @@ function handleWindowKeydown(event: KeyboardEvent): void {
   if (!store.hasProject || !store.hasCutPlan) {
     return;
   }
-  if (event.ctrlKey || event.metaKey || event.altKey) {
+  if (isEditableTarget(event.target)) {
     return;
   }
-  if (isEditableTarget(event.target)) {
+
+  const key = event.key.toLowerCase();
+
+  if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+    if (key === 'z') {
+      event.preventDefault();
+      if (event.shiftKey) {
+        history.redo();
+      } else {
+        history.undo();
+      }
+      return;
+    }
+    if (key === 'y') {
+      event.preventDefault();
+      history.redo();
+      return;
+    }
+    return;
+  }
+
+  if (event.altKey) {
+    return;
+  }
+
+  if ((event.key === 'Delete' || event.key === 'Backspace') && selectedEntryIndex.value !== null) {
+    event.preventDefault();
+    handleRemoveSelectedEntry();
     return;
   }
 
@@ -205,7 +463,6 @@ function handleWindowKeydown(event: KeyboardEvent): void {
     return;
   }
 
-  const key = event.key.toLowerCase();
   if (key === 'j') {
     event.preventDefault();
     engine.shuttle('j');
@@ -254,11 +511,22 @@ watch(
   { immediate: true },
 );
 
+watch(
+  () => store.project?.id ?? null,
+  () => {
+    history.clear();
+  },
+);
+
 onMounted(() => {
+  history.registerPlanPersister((plan) => {
+    void store.saveCutPlan(plan);
+  });
   window.addEventListener('keydown', handleWindowKeydown);
 });
 
 onUnmounted(() => {
+  history.registerPlanPersister(null);
   window.removeEventListener('keydown', handleWindowKeydown);
   engine.dispose();
 });
@@ -503,22 +771,229 @@ onUnmounted(() => {
         </div>
       </section>
 
-      <!-- Canvas-Timeline -->
+      <!-- Canvas-Timeline & Bearbeitungsleiste -->
       <section class="card card-border bg-base-200">
-        <div class="card-body p-3">
-          <TimelineCanvas
-            :cut-plan="cutPlan"
-            :clips-by-id="clipsById"
-            :music-tracks="musicTracks"
-            :music-rules="musicRules"
-            :audio-peaks-by-id="store.audioPeaksById"
-            :current-time-secs="playbackState.currentTimeSecs"
-            :selected-entry-index="selectedEntryIndex"
-            :ducking-curve="duckingCurve"
-            @seek="handleSeek"
-            @select-entry="handleSelectEntry"
-            @request-peaks="handleRequestPeaks"
-          />
+        <div class="card-body gap-3 p-3">
+          <!-- Edit-Toolbar -->
+          <div
+            class="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-2.5"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <!-- Undo / Redo -->
+              <div class="join">
+                <button
+                  type="button"
+                  class="btn btn-xs btn-ghost join-item border border-base-300"
+                  :disabled="!history.canUndo || store.isBusy"
+                  :title="undoTooltip"
+                  @click="history.undo()"
+                >
+                  ↶ Rückgängig
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-xs btn-ghost join-item border border-base-300"
+                  :disabled="!history.canRedo || store.isBusy"
+                  :title="redoTooltip"
+                  @click="history.redo()"
+                >
+                  ↷ Wiederholen
+                </button>
+              </div>
+
+              <!-- Edit-Modus -->
+              <div class="join" role="group" aria-label="Bearbeitungsmodus">
+                <button
+                  type="button"
+                  class="btn btn-xs join-item"
+                  :class="
+                    editMode === 'select' ? 'btn-primary' : 'btn-ghost border border-base-300'
+                  "
+                  :aria-pressed="editMode === 'select'"
+                  @click="editMode = 'select'"
+                >
+                  Auswahl / Umordnen
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-xs join-item"
+                  :class="editMode === 'slip' ? 'btn-primary' : 'btn-ghost border border-base-300'"
+                  :aria-pressed="editMode === 'slip'"
+                  @click="editMode = 'slip'"
+                >
+                  Slip
+                </button>
+              </div>
+
+              <span class="text-xs text-base-content/60">Alt = Einrasten aus</span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5">
+              <!-- Ausgewählter Clip: Sperren, Alternativen, Entfernen -->
+              <button
+                type="button"
+                class="btn btn-xs"
+                :class="isSelectedLocked ? 'btn-accent' : 'btn-outline'"
+                :disabled="selectedEntryIndex === null || store.isBusy"
+                @click="handleToggleLockSelected"
+              >
+                {{ isSelectedLocked ? 'Entsperren' : 'Sperren' }}
+              </button>
+              <button
+                type="button"
+                class="btn btn-xs"
+                :class="showAlternatives ? 'btn-secondary' : 'btn-outline'"
+                :disabled="(selectedEntryIndex === null && !showAlternatives) || store.isBusy"
+                :aria-pressed="showAlternatives"
+                @click="showAlternatives = !showAlternatives"
+              >
+                Alternativen
+              </button>
+              <button
+                type="button"
+                class="btn btn-xs btn-outline btn-error"
+                :disabled="selectedEntryIndex === null || store.isBusy"
+                title="Ausgewählten Clip entfernen (Entf)"
+                @click="handleRemoveSelectedEntry"
+              >
+                Entfernen
+              </button>
+
+              <button
+                type="button"
+                class="btn btn-xs btn-secondary"
+                :disabled="store.isBusy"
+                title="Ungesperrte Clips neu planen, gesperrte behalten"
+                @click="handleRecalculateCutPlan"
+              >
+                Neu berechnen
+              </button>
+            </div>
+          </div>
+
+          <!-- Canvas + optionales Alternativen-Seitenpanel -->
+          <div class="flex flex-col gap-3 lg:flex-row">
+            <div class="min-w-0 flex-1">
+              <TimelineCanvas
+                :cut-plan="cutPlan"
+                :clips-by-id="clipsById"
+                :music-tracks="musicTracks"
+                :music-rules="musicRules"
+                :audio-peaks-by-id="store.audioPeaksById"
+                :current-time-secs="playbackState.currentTimeSecs"
+                :selected-entry-index="selectedEntryIndex"
+                :ducking-curve="duckingCurve"
+                :edit-mode="editMode"
+                :fps-num="fpsNum"
+                :fps-den="fpsDen"
+                @seek="handleSeek"
+                @select-entry="handleSelectEntry"
+                @request-peaks="handleRequestPeaks"
+                @trim-entry="handleTrimEntry"
+                @slip-entry="handleSlipEntry"
+                @reorder-entry="handleReorderEntry"
+                @adjust-jl-cut="handleAdjustJlCut"
+              />
+            </div>
+
+            <!-- Alternativen & Clip-Einfügen Panel -->
+            <aside
+              v-if="showAlternatives"
+              class="flex w-full shrink-0 flex-col gap-2 rounded-box border border-base-300 bg-base-100 p-3 lg:w-80"
+              aria-label="Alternativen und Clip einfügen"
+            >
+              <div class="flex items-center justify-between gap-2 border-b border-base-300 pb-2">
+                <div>
+                  <h3 class="text-sm font-semibold text-base-content">
+                    Alternativen &amp; Einfügen
+                  </h3>
+                  <p class="text-xs text-base-content/65">
+                    {{ alternativeCandidates.length }} verfügbare Clips
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-xs btn-ghost"
+                  aria-label="Alternativen schließen"
+                  @click="showAlternatives = false"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div
+                v-if="alternativeCandidates.length === 0"
+                class="py-6 text-center text-xs text-base-content/65"
+              >
+                Keine weiteren nicht-aussortierten Clips im Projekt verfügbar.
+              </div>
+
+              <div v-else class="flex max-h-80 flex-col gap-2 overflow-y-auto pr-1">
+                <div
+                  v-for="candidate in alternativeCandidates"
+                  :key="candidate.clip.id"
+                  class="flex items-center gap-2 rounded-field border border-base-300 bg-base-200 p-2"
+                >
+                  <div class="h-10 w-16 shrink-0 overflow-hidden rounded-field bg-base-300">
+                    <img
+                      v-if="candidate.thumbnailUrl"
+                      :src="candidate.thumbnailUrl"
+                      :alt="candidate.fileName"
+                      class="h-full w-full object-cover"
+                    />
+                  </div>
+
+                  <div class="min-w-0 flex-1">
+                    <p
+                      class="truncate text-xs font-medium text-base-content"
+                      :title="candidate.clip.sourcePath"
+                    >
+                      {{ candidate.fileName }}
+                    </p>
+                    <div class="mt-0.5 flex flex-wrap items-center gap-1">
+                      <span class="truncate text-[11px] text-base-content/65">
+                        {{ candidate.cameraLabel }}
+                      </span>
+                      <span
+                        class="badge badge-xs font-mono tabular-nums"
+                        :class="scoreBadgeClass(candidate.scorePercent)"
+                      >
+                        {{
+                          candidate.scorePercent !== null ? `Score ${candidate.scorePercent}` : '–'
+                        }}
+                      </span>
+                      <span
+                        v-if="candidate.hasVarietyBonus"
+                        class="badge badge-xs badge-soft badge-accent"
+                        title="Andere Kamera als benachbarte Clips"
+                      >
+                        Wechsel
+                      </span>
+                    </div>
+                  </div>
+
+                  <div class="flex shrink-0 flex-col gap-1">
+                    <button
+                      type="button"
+                      class="btn btn-xs btn-primary"
+                      :disabled="selectedEntryIndex === null || store.isBusy"
+                      @click="handleReplaceWithCandidate(candidate.clip)"
+                    >
+                      Tauschen
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-xs btn-outline"
+                      :disabled="store.isBusy"
+                      @click="handleInsertCandidate(candidate.clip)"
+                    >
+                      Einfügen
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </aside>
+          </div>
         </div>
       </section>
     </template>

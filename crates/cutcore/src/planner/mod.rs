@@ -8,6 +8,7 @@ pub mod normalize;
 pub mod trim;
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 use chrono::Utc;
 
@@ -178,6 +179,92 @@ pub fn generate_cut_plan_from_parts_with_offsets(
             skip_or_move_reason: None,
         });
     }
+
+    Ok(CutPlan {
+        created_at: Utc::now(),
+        seed: rules.seed,
+        timeline: timeline.clone(),
+        total_duration: running_offset,
+        entries,
+        excluded_clip_ids,
+    })
+}
+
+/// Recalculates a [`CutPlan`] under updated rules, timeline settings, and camera offsets while
+/// preserving all user-locked entries at their original timeline slots.
+///
+/// Locked entries retain their exact `in_point`, `duration`, J/L-cut offsets, fades, gain, and
+/// `locked` flag, and their `clip_id`s are excluded from fresh unlocked planning so clips are
+/// never duplicated. If the recalculated plan is shorter than a locked entry's original index,
+/// overflow locked entries are appended in order at the end. All `timeline_offset` values and
+/// `total_duration` are recomputed sequentially with exact [`RationalTime`] arithmetic.
+pub fn recalculate_preserving_locked(
+    clips: &[Clip],
+    existing_plan: &CutPlan,
+    rules: &CutRules,
+    timeline: &TimelineSettings,
+    camera_offsets: &[CameraOffset],
+) -> Result<CutPlan> {
+    if timeline.fps_num == 0 || timeline.fps_den == 0 {
+        return Err(CutError::InvalidTime(format!(
+            "Invalid timeline frame rate {}/{}: numerator and denominator must be positive",
+            timeline.fps_num, timeline.fps_den
+        )));
+    }
+
+    let mut locked_entries: Vec<(usize, CutEntry)> = Vec::new();
+    let mut locked_clip_ids: HashSet<String> = HashSet::new();
+
+    for (idx, entry) in existing_plan.entries.iter().enumerate() {
+        if entry.locked {
+            locked_clip_ids.insert(entry.clip_id.clone());
+            locked_entries.push((idx, entry.clone()));
+        }
+    }
+
+    let unlocked_clips: Vec<Clip> = clips
+        .iter()
+        .filter(|clip| !locked_clip_ids.contains(&clip.id))
+        .cloned()
+        .collect();
+
+    let unlocked_plan = generate_cut_plan_from_parts_with_offsets(
+        &unlocked_clips,
+        rules,
+        timeline,
+        camera_offsets,
+    )?;
+
+    let total_len = locked_entries.len() + unlocked_plan.entries.len();
+    let mut slots: Vec<Option<CutEntry>> = vec![None; total_len];
+    let mut overflow_locked: Vec<CutEntry> = Vec::new();
+
+    for (idx, entry) in locked_entries {
+        if idx < total_len && slots[idx].is_none() {
+            slots[idx] = Some(entry);
+        } else {
+            overflow_locked.push(entry);
+        }
+    }
+
+    let mut fill_iter = unlocked_plan.entries.into_iter().chain(overflow_locked);
+    for slot in &mut slots {
+        if slot.is_none() {
+            *slot = fill_iter.next();
+        }
+    }
+
+    let mut running_offset = RationalTime::zero();
+    let mut entries: Vec<CutEntry> = Vec::with_capacity(total_len);
+    for mut entry in slots.into_iter().flatten() {
+        entry.timeline_offset = running_offset;
+        running_offset = running_offset.add(entry.duration)?;
+        entries.push(entry);
+    }
+
+    let included_clip_ids: HashSet<&str> = entries.iter().map(|e| e.clip_id.as_str()).collect();
+    let mut excluded_clip_ids = unlocked_plan.excluded_clip_ids;
+    excluded_clip_ids.retain(|id| !included_clip_ids.contains(id.as_str()));
 
     Ok(CutPlan {
         created_at: Utc::now(),
@@ -753,5 +840,194 @@ mod tests {
             drone_after.metadata.as_ref().and_then(|m| m.creation_time),
             Some(drone_raw_time)
         );
+    }
+
+    #[test]
+    fn recalculate_preserving_locked_keeps_locked_slot_and_replans_unlocked() {
+        let mut c1 = make_clip("c1", 6.0, 1_000, Some(utc_secs(1_000)));
+        if let Some(a) = c1.analysis.as_mut() {
+            a.overall_score = 0.4;
+        }
+        let mut c2 = make_clip("c2", 6.0, 2_000, Some(utc_secs(2_000)));
+        if let Some(a) = c2.analysis.as_mut() {
+            a.overall_score = 0.6;
+        }
+        let mut c3 = make_clip("c3", 6.0, 3_000, Some(utc_secs(3_000)));
+        if let Some(a) = c3.analysis.as_mut() {
+            a.overall_score = 0.95;
+        }
+        let mut c4 = make_clip("c4", 6.0, 4_000, Some(utc_secs(4_000)));
+        if let Some(a) = c4.analysis.as_mut() {
+            a.overall_score = 0.7;
+        }
+
+        let clips = [c1, c2, c3, c4];
+        let timeline = TimelineSettings::default();
+        let initial_rules = CutRules {
+            sort_order: SortOrder::Chronological,
+            ..Default::default()
+        };
+
+        let init = generate_cut_plan_from_parts(&clips, &initial_rules, &timeline);
+        let mut existing = init.expect("initial plan");
+
+        let custom_in = RationalTime::from_frames(25, 25, 1).expect("in");
+        let custom_dur = RationalTime::from_frames(75, 25, 1).expect("dur");
+        existing.entries[1].locked = true;
+        existing.entries[1].in_point = custom_in;
+        existing.entries[1].duration = custom_dur;
+        existing.entries[1].j_cut_frames = Some(-10);
+        existing.entries[1].l_cut_frames = Some(12);
+        existing.entries[1].gain_db = Some(2.5);
+
+        let new_rules = CutRules {
+            sort_order: SortOrder::Score,
+            trim_mode: TrimMode::BestWindow,
+            max_clip_duration_secs: Some(4.0),
+            ..Default::default()
+        };
+
+        let recalc = recalculate_preserving_locked(&clips, &existing, &new_rules, &timeline, &[]);
+        let recalc = recalc.expect("recalculated plan");
+
+        let ids: Vec<&str> = recalc.entries.iter().map(|e| e.clip_id.as_str()).collect();
+        assert_eq!(ids, ["c3", "c2", "c4", "c1"]);
+
+        let locked = &recalc.entries[1];
+        assert!(locked.locked);
+        assert_eq!(locked.clip_id, "c2");
+        assert_eq!(locked.in_point, custom_in);
+        assert_eq!(locked.duration, custom_dur);
+        assert_eq!(locked.j_cut_frames, Some(-10));
+        assert_eq!(locked.l_cut_frames, Some(12));
+        assert_eq!(locked.gain_db, Some(2.5));
+
+        let expected_unlocked_dur = RationalTime::from_frames(100, 25, 1).expect("4s");
+        assert_eq!(recalc.entries[0].duration, expected_unlocked_dur);
+        assert_eq!(recalc.entries[2].duration, expected_unlocked_dur);
+        assert_eq!(recalc.entries[3].duration, expected_unlocked_dur);
+
+        let mut expected_offset = RationalTime::zero();
+        for entry in &recalc.entries {
+            assert_eq!(entry.timeline_offset, expected_offset);
+            expected_offset = expected_offset.add(entry.duration).expect("add");
+        }
+        assert_eq!(recalc.total_duration, expected_offset);
+    }
+
+    #[test]
+    fn recalculate_preserving_locked_appends_overflow_when_plan_shrinks() {
+        let c1 = make_clip("c1", 5.0, 1_000, Some(utc_secs(1_000)));
+        let c2 = make_clip("c2", 5.0, 2_000, Some(utc_secs(2_000)));
+        let c3 = make_clip("c3", 5.0, 3_000, Some(utc_secs(3_000)));
+        let c4 = make_clip("c4", 5.0, 4_000, Some(utc_secs(4_000)));
+
+        let timeline = TimelineSettings::default();
+        let rules = CutRules::default();
+        let initial_clips = [c1.clone(), c2.clone(), c3.clone(), c4.clone()];
+        let init = generate_cut_plan_from_parts(&initial_clips, &rules, &timeline);
+        let mut existing = init.expect("initial plan");
+
+        existing.entries[3].locked = true;
+
+        let mut c2_rej = c2;
+        c2_rej.decision = ClipDecision::Rejected;
+        let mut c3_rej = c3;
+        c3_rej.decision = ClipDecision::Rejected;
+        let new_clips = [c1, c2_rej, c3_rej, c4];
+
+        let recalc = recalculate_preserving_locked(&new_clips, &existing, &rules, &timeline, &[]);
+        let recalc = recalc.expect("recalculated plan");
+
+        let ids: Vec<&str> = recalc.entries.iter().map(|e| e.clip_id.as_str()).collect();
+        assert_eq!(ids, ["c1", "c4"]);
+        assert!(recalc.entries[1].locked);
+        assert!(!recalc.excluded_clip_ids.contains(&"c4".to_string()));
+        assert_eq!(recalc.excluded_clip_ids.len(), 2);
+
+        let expected_offset = recalc.entries[0].duration;
+        assert_eq!(recalc.entries[1].timeline_offset, expected_offset);
+        let expected_total = expected_offset.add(recalc.entries[1].duration);
+        assert_eq!(recalc.total_duration, expected_total.expect("total"));
+    }
+
+    #[test]
+    fn recalculate_preserving_locked_all_locked_preserves_every_entry() {
+        let c1 = make_clip("c1", 5.0, 1_000, Some(utc_secs(1_000)));
+        let c2 = make_clip("c2", 5.0, 2_000, Some(utc_secs(2_000)));
+        let clips = [c1, c2];
+        let timeline = TimelineSettings::default();
+        let rules = CutRules::default();
+
+        let init = generate_cut_plan_from_parts(&clips, &rules, &timeline);
+        let mut existing = init.expect("initial plan");
+        for entry in &mut existing.entries {
+            entry.locked = true;
+        }
+
+        let new_rules = CutRules {
+            sort_order: SortOrder::Score,
+            max_clip_duration_secs: Some(2.5),
+            ..Default::default()
+        };
+
+        let recalc = recalculate_preserving_locked(&clips, &existing, &new_rules, &timeline, &[]);
+        let recalc = recalc.expect("recalculated plan");
+
+        assert_eq!(recalc.entries, existing.entries);
+        assert_eq!(recalc.total_duration, existing.total_duration);
+        assert!(recalc.excluded_clip_ids.is_empty());
+    }
+
+    #[test]
+    fn recalculate_preserving_locked_no_locked_matches_fresh_plan() {
+        let mut c1 = make_clip("c1", 6.0, 1_000, Some(utc_secs(1_000)));
+        if let Some(a) = c1.analysis.as_mut() {
+            a.overall_score = 0.5;
+        }
+        let mut c2 = make_clip("c2", 6.0, 2_000, Some(utc_secs(2_000)));
+        if let Some(a) = c2.analysis.as_mut() {
+            a.overall_score = 0.9;
+        }
+        let clips = [c1, c2];
+        let timeline = TimelineSettings::default();
+
+        let initial_rules = CutRules::default();
+        let init = generate_cut_plan_from_parts(&clips, &initial_rules, &timeline);
+        let existing = init.expect("initial plan");
+
+        let new_rules = CutRules {
+            sort_order: SortOrder::Score,
+            trim_mode: TrimMode::BestWindow,
+            max_clip_duration_secs: Some(3.0),
+            ..Default::default()
+        };
+
+        let recalc = recalculate_preserving_locked(&clips, &existing, &new_rules, &timeline, &[]);
+        let recalc = recalc.expect("recalculated plan");
+        let fresh = generate_cut_plan_from_parts_with_offsets(&clips, &new_rules, &timeline, &[]);
+        let fresh = fresh.expect("fresh plan");
+
+        assert_eq!(recalc.entries, fresh.entries);
+        assert_eq!(recalc.total_duration, fresh.total_duration);
+        assert_eq!(recalc.excluded_clip_ids, fresh.excluded_clip_ids);
+        assert_eq!(recalc.seed, fresh.seed);
+    }
+
+    #[test]
+    fn recalculate_preserving_locked_rejects_invalid_fps() {
+        let c1 = make_clip("c1", 5.0, 1_000, None);
+        let rules = CutRules::default();
+        let timeline = TimelineSettings::default();
+        let init = generate_cut_plan_from_parts(std::slice::from_ref(&c1), &rules, &timeline);
+        let existing = init.expect("initial plan");
+
+        let bad_timeline = TimelineSettings {
+            fps_num: 0,
+            fps_den: 1,
+            ..TimelineSettings::default()
+        };
+        let result = recalculate_preserving_locked(&[c1], &existing, &rules, &bad_timeline, &[]);
+        assert!(matches!(result, Err(CutError::InvalidTime(_))));
     }
 }

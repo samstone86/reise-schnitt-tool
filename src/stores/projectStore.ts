@@ -8,6 +8,7 @@ import type {
   CameraOffset,
   Clip,
   ClipDecision,
+  CutPlan,
   CutRules,
   JobProgressEvent,
   ProjectFile,
@@ -34,7 +35,9 @@ import {
   listenJobProgress,
   openProjectIpc,
   probeMissingClipsIpc,
+  recalculateCutPlanIpc,
   revealInFolderIpc,
+  saveCutPlanIpc,
   saveProjectIpc,
   setClipDecisionIpc,
   updateCameraOffsetsIpc,
@@ -545,6 +548,41 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  async function saveCutPlan(cutPlan: CutPlan): Promise<void> {
+    if (project.value) {
+      project.value.lastCutPlan = cutPlan;
+    }
+    if (!isTauri.value) {
+      return;
+    }
+    try {
+      await saveCutPlanIpc(cutPlan);
+    } catch (err) {
+      setError(formatIpcError(err));
+    }
+  }
+
+  async function recalculateCutPlan(): Promise<void> {
+    clearError();
+    clearStatus();
+    if (!isTauri.value) {
+      setStatus('Neuberechnung benötigt die Desktop-App (Tauri).');
+      return;
+    }
+    isBusy.value = true;
+    busyLabel.value = 'Schnittplan wird neu berechnet…';
+    try {
+      const updated = await recalculateCutPlanIpc();
+      project.value = updated;
+      setStatus('Schnittplan neu berechnet (gesperrte Clips beibehalten).');
+    } catch (err) {
+      setError(formatIpcError(err));
+    } finally {
+      busyLabel.value = null;
+      isBusy.value = false;
+    }
+  }
+
   async function exportFcpxml(outputPath: string): Promise<string | null> {
     clearError();
     clearStatus();
@@ -641,6 +679,8 @@ export const useProjectStore = defineStore('project', () => {
     getProxyPathForClip,
     setClipDecision,
     generateCutPlan,
+    saveCutPlan,
+    recalculateCutPlan,
     exportFcpxml,
     revealInFolder,
     cancelJob,

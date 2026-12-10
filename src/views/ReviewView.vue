@@ -3,11 +3,13 @@ import { computed, onMounted, ref } from 'vue';
 import CameraSyncPanel from '@/components/CameraSyncPanel.vue';
 import ClipCard from '@/components/ClipCard.vue';
 import { formatOffsetSecs, useProjectStore } from '@/stores/projectStore';
+import { createInsertClipCommand, useTimelineHistoryStore } from '@/stores/timelineHistoryStore';
 import type { Clip, ClipDecision, SortOrder } from '@/types/project';
 
 type ClipFilter = 'all' | 'keep' | 'rejected' | 'favorite' | 'portrait';
 
 const store = useProjectStore();
+const history = useTimelineHistoryStore();
 
 const selectedFilter = ref<ClipFilter>('all');
 const selectedSort = ref<SortOrder>('chronological');
@@ -171,6 +173,28 @@ async function handleClipDecision(clipId: string, decision: ClipDecision): Promi
     updatingClipId.value = null;
   }
 }
+
+function extractFileName(sourcePath: string): string {
+  const parts = sourcePath.split(/[/\\]/).filter((part) => part.length > 0);
+  return parts[parts.length - 1] ?? sourcePath;
+}
+
+function handleAddToTimeline(clip: Clip): void {
+  const plan = store.project?.lastCutPlan;
+  if (!plan) {
+    return;
+  }
+  const timeline = plan.timeline ?? store.project?.timeline;
+  if (!timeline) {
+    return;
+  }
+  history.execute(createInsertClipCommand(clip, plan.entries.length, timeline));
+  if (store.project?.lastCutPlan) {
+    void store.saveCutPlan(store.project.lastCutPlan);
+  }
+  const fileName = extractFileName(clip.sourcePath);
+  store.setStatus(`"${fileName}" zur Timeline hinzugefügt.`);
+}
 </script>
 
 <template>
@@ -313,6 +337,16 @@ async function handleClipDecision(clipId: string, decision: ClipDecision): Promi
           <span class="badge badge-xs badge-primary badge-soft shrink-0 font-mono">
             ({{ getClipSyncInfo(clip)?.offsetLabel }})
           </span>
+        </div>
+        <div v-if="store.hasCutPlan && clip.decision !== 'rejected'" class="flex justify-end">
+          <button
+            type="button"
+            class="btn btn-xs btn-outline btn-secondary"
+            :disabled="store.isBusy"
+            @click="handleAddToTimeline(clip)"
+          >
+            + In Timeline
+          </button>
         </div>
       </div>
     </section>
