@@ -563,9 +563,9 @@ async function handleGenerateCutPlan(): Promise<void> {
                 type="button"
                 class="btn btn-primary"
                 :disabled="store.isBusy"
-                @click="store.setActiveTab('export')"
+                @click="store.setActiveTab('timeline')"
               >
-                Weiter zu 4. Export
+                Weiter zu 4. Timeline &amp; Musik
               </button>
             </div>
             <button
@@ -573,9 +573,9 @@ async function handleGenerateCutPlan(): Promise<void> {
               type="button"
               class="btn btn-outline"
               :disabled="store.isBusy"
-              @click="store.setActiveTab('export')"
+              @click="store.setActiveTab('timeline')"
             >
-              Weiter zu 4. Export
+              Weiter zu 4. Timeline &amp; Musik
             </button>
             <button
               type="button"

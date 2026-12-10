@@ -16,6 +16,7 @@
 - Add Milestone 8 V2 domain models (`schema_version = 2`), V1→V2 project migration, ADRs 007–009, and early DaVinci Resolve 21 V2 FCPXML prototype & test bundle generator
 - Add Milestone 9 camera clock-offset sync (`camera_sync.rs`, full-hour suggestion, 2-clip pair alignment, Tauri IPC, `CameraSyncPanel.vue`, and offset-aware chronological sorting)
 - Add Milestone 10 LGPL hardware preview proxies (`proxies.rs` with `h264_mf`/`h264_videotoolbox`/`libopenh264`/`mpeg4` and HDR→SDR tonemapping), cached audio peak arrays (`peaks.rs`), audio-only duration probing, and Tauri/Pinia IPC (`generate_proxies`, `get_clip_peaks`, `import_music_files`)
+- Add Milestone 11 DPR-sharp `<canvas>` timeline (`TimelineCanvas.vue`), dual-`<video>` ping-pong & Web Audio playback engine (`playbackEngine.ts` with J/K/L shuttle and ducking curve), and Step 4 (`Timeline & Musik`, `TimelineView.vue`) in the 5-step navigation shell
 
 ### Changed
 - Rebrand application, identifiers, icons, CI artifacts, and documentation to **Leonardo PreCut** with a new custom app logo

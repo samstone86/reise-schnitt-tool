@@ -67,6 +67,17 @@ export function toThumbnailUrl(filePath: string): string {
 }
 
 /**
+ * Converts a local video or audio file path to a WebView-safe asset URL in Tauri runtime.
+ * Returns an empty string in browser fallback mode or when the path is empty.
+ */
+export function toMediaUrl(filePath: string): string {
+  if (!isTauriRuntime() || filePath.trim().length === 0) {
+    return '';
+  }
+  return convertFileSrc(filePath);
+}
+
+/**
  * Opens a native folder selection dialog via `@tauri-apps/plugin-dialog`.
  */
 export async function pickFolder(title: string): Promise<string | null> {
@@ -139,6 +150,24 @@ export async function pickFcpxmlFile(): Promise<string | null> {
     return selected;
   }
   return null;
+}
+
+/**
+ * Opens a native multi-file selection dialog for background music tracks.
+ */
+export async function pickMusicFiles(): Promise<string[]> {
+  assertTauriRuntime();
+  const selected = await openDialog({
+    directory: false,
+    multiple: true,
+    title: 'Musikdateien auswählen',
+    filters: [{ name: 'Audiodateien', extensions: ['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg'] }],
+  });
+
+  if (Array.isArray(selected)) {
+    return selected.filter((path) => path.trim().length > 0);
+  }
+  return [];
 }
 
 /**

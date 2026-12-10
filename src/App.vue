@@ -5,6 +5,7 @@ import type { AppTab } from '@/types/project';
 import ImportView from '@/views/ImportView.vue';
 import ReviewView from '@/views/ReviewView.vue';
 import RulesView from '@/views/RulesView.vue';
+import TimelineView from '@/views/TimelineView.vue';
 import ExportView from '@/views/ExportView.vue';
 import logoUrl from '@/assets/logo.png';
 
@@ -14,9 +15,10 @@ const sidecarWarningDismissed = ref<boolean>(false);
 
 const steps: Array<{ id: AppTab; number: string; label: string }> = [
   { id: 'import', number: '1', label: 'Projekt & Import' },
-  { id: 'review', number: '2', label: 'Sichten' },
+  { id: 'review', number: '2', label: 'Sichten & Sync' },
   { id: 'rules', number: '3', label: 'Schnittregeln' },
-  { id: 'export', number: '4', label: 'Export' },
+  { id: 'timeline', number: '4', label: 'Timeline & Musik' },
+  { id: 'export', number: '5', label: 'Export' },
 ];
 
 const stepCompleted = computed<Record<AppTab, boolean>>(() => {
@@ -31,6 +33,7 @@ const stepCompleted = computed<Record<AppTab, boolean>>(() => {
     import: importReady,
     review: reviewReady,
     rules: rulesReady,
+    timeline: rulesReady,
     export: false,
   };
 });
@@ -55,6 +58,7 @@ function stepDataContent(step: { id: AppTab; number: string }): string {
 const JOB_TYPE_LABELS: Record<string, string> = {
   probing: 'Metadaten & Vorschaubilder werden geladen…',
   analysis: 'Bild- & Tonanalyse läuft…',
+  proxies: 'Vorschau-Proxys werden erstellt…',
 };
 
 const progressLabel = computed(() => {
@@ -114,7 +118,7 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <!-- 4-Schritt-Prozessleiste (daisyUI steps) -->
+    <!-- 5-Schritt-Prozessleiste (daisyUI steps) -->
     <nav class="border-b border-base-300 bg-base-200/60 px-4 py-3" aria-label="Arbeitsschritte">
       <div class="mx-auto max-w-6xl">
         <ul class="steps steps-horizontal w-full">
@@ -146,7 +150,7 @@ onUnmounted(() => {
                 {{ store.totalClipCount }}
               </span>
               <span
-                v-else-if="step.id === 'export' && store.hasCutPlan"
+                v-else-if="step.id === 'timeline' && store.hasCutPlan"
                 class="badge badge-xs badge-soft badge-primary"
               >
                 {{ store.project?.lastCutPlan?.entries.length ?? 0 }}
@@ -242,6 +246,7 @@ onUnmounted(() => {
       <ImportView v-if="store.activeTab === 'import'" />
       <ReviewView v-else-if="store.activeTab === 'review'" />
       <RulesView v-else-if="store.activeTab === 'rules'" />
+      <TimelineView v-else-if="store.activeTab === 'timeline'" />
       <ExportView v-else />
     </main>
 

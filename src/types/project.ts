@@ -5,7 +5,7 @@
 
 export const CURRENT_SCHEMA_VERSION = 2;
 
-export type AppTab = 'import' | 'review' | 'rules' | 'export';
+export type AppTab = 'import' | 'review' | 'rules' | 'timeline' | 'export';
 
 export type ImportSource =
   | {
