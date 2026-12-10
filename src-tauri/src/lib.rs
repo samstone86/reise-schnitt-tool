@@ -1338,7 +1338,7 @@ async fn generate_cut_plan(state: State<'_, AppState>) -> Result<ProjectFile, St
 /// Persists an updated [`CutPlan`] (e.g. after manual reordering, trimming, or locking)
 /// on the active project and returns the updated project state.
 #[tauri::command]
-pub async fn save_cut_plan(
+async fn save_cut_plan(
     cut_plan: CutPlan,
     state: State<'_, AppState>,
 ) -> Result<ProjectFile, String> {
@@ -1368,7 +1368,7 @@ pub async fn save_cut_plan(
 /// Recalculates the active project's cut plan while preserving any locked entries,
 /// persists the project, and returns the updated project state.
 #[tauri::command]
-pub async fn recalculate_cut_plan(state: State<'_, AppState>) -> Result<ProjectFile, String> {
+async fn recalculate_cut_plan(state: State<'_, AppState>) -> Result<ProjectFile, String> {
     ensure_project_visual_signatures(&state).await?;
 
     let mut guard = state.project.lock().await;
