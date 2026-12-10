@@ -679,15 +679,19 @@ onUnmounted(() => {
 <template>
   <div class="space-y-4">
     <!-- Leerzustand: Kein Projekt -->
-    <section v-if="!store.hasProject" class="card card-border bg-base-200">
-      <div class="card-body items-start gap-3">
+    <section v-if="!store.hasProject" class="card card-dash bg-base-200">
+      <div class="card-body items-center gap-3 py-14 text-center">
         <h2 class="card-title">Kein Projekt geöffnet</h2>
-        <p class="text-sm text-base-content/75">
+        <p class="max-w-lg text-sm text-base-content/70">
           Legen Sie zuerst ein Projekt an oder öffnen Sie ein bestehendes Projekt, um die Timeline
           und die Videovorschau zu nutzen.
         </p>
-        <div class="card-actions pt-1">
-          <button type="button" class="btn btn-primary" @click="store.setActiveTab('import')">
+        <div class="card-actions pt-2">
+          <button
+            type="button"
+            class="btn btn-sm btn-primary"
+            @click="store.setActiveTab('import')"
+          >
             Zu 1. Projekt &amp; Import
           </button>
         </div>
@@ -695,15 +699,15 @@ onUnmounted(() => {
     </section>
 
     <!-- Leerzustand: Kein Schnittplan -->
-    <section v-else-if="!store.hasCutPlan" class="card card-border bg-base-200">
-      <div class="card-body items-start gap-3">
+    <section v-else-if="!store.hasCutPlan" class="card card-dash bg-base-200">
+      <div class="card-body items-center gap-3 py-14 text-center">
         <h2 class="card-title">Noch kein Schnittplan vorhanden</h2>
-        <p class="text-sm text-base-content/75">
+        <p class="max-w-lg text-sm text-base-content/70">
           Berechnen Sie zuerst im Schritt „3. Schnittregeln“ einen Schnittplan, bevor Sie die
           Timeline prüfen und Musik hinzufügen.
         </p>
-        <div class="card-actions pt-1">
-          <button type="button" class="btn btn-primary" @click="store.setActiveTab('rules')">
+        <div class="card-actions pt-2">
+          <button type="button" class="btn btn-sm btn-primary" @click="store.setActiveTab('rules')">
             Zu 3. Schnittregeln
           </button>
         </div>
@@ -772,7 +776,7 @@ onUnmounted(() => {
               </div>
               <button
                 type="button"
-                class="btn btn-xs btn-ghost"
+                class="btn btn-sm btn-ghost"
                 @click="store.setActiveTab('rules')"
               >
                 Regeln
@@ -786,7 +790,7 @@ onUnmounted(() => {
                 class="flex flex-wrap items-center justify-between gap-2 rounded-field border border-base-300 bg-base-200 px-2.5 py-1.5"
               >
                 <div class="flex min-w-0 flex-1 items-center gap-2">
-                  <span class="font-mono text-xs text-base-content/55 tabular-nums">
+                  <span class="font-mono text-xs text-base-content/70 tabular-nums">
                     {{ index + 1 }}.
                   </span>
                   <span
@@ -810,7 +814,7 @@ onUnmounted(() => {
                       :min="MIN_MUSIC_GAIN_DB"
                       :max="MAX_MUSIC_GAIN_DB"
                       step="0.5"
-                      class="input input-xs w-18 text-right font-mono tabular-nums"
+                      class="input input-sm w-20 text-right font-mono tabular-nums"
                       :value="track.gainDb"
                       :disabled="store.isBusy"
                       :aria-label="`Pegel in dB für ${extractFileName(track.sourcePath)}`"
@@ -821,7 +825,7 @@ onUnmounted(() => {
                   <div class="join">
                     <button
                       type="button"
-                      class="btn btn-xs btn-ghost join-item border border-base-300"
+                      class="btn btn-sm btn-square btn-ghost join-item border border-base-300"
                       :disabled="index === 0 || store.isBusy"
                       title="Track nach oben verschieben"
                       :aria-label="`${extractFileName(track.sourcePath)} nach oben verschieben`"
@@ -831,7 +835,7 @@ onUnmounted(() => {
                     </button>
                     <button
                       type="button"
-                      class="btn btn-xs btn-ghost join-item border border-base-300"
+                      class="btn btn-sm btn-square btn-ghost join-item border border-base-300"
                       :disabled="index === musicTracks.length - 1 || store.isBusy"
                       title="Track nach unten verschieben"
                       :aria-label="`${extractFileName(track.sourcePath)} nach unten verschieben`"
@@ -843,7 +847,7 @@ onUnmounted(() => {
 
                   <button
                     type="button"
-                    class="btn btn-xs btn-ghost text-error"
+                    class="btn btn-sm btn-square btn-ghost text-error"
                     :disabled="store.isBusy"
                     title="Track entfernen"
                     :aria-label="`${extractFileName(track.sourcePath)} entfernen`"
@@ -974,14 +978,14 @@ onUnmounted(() => {
             <div class="flex flex-wrap items-center gap-3">
               <div class="font-mono text-sm tabular-nums">
                 <span class="font-semibold text-base-content">{{ currentTimecode }}</span>
-                <span class="mx-1 text-base-content/50">/</span>
+                <span class="mx-1 text-base-content/70">/</span>
                 <span class="text-base-content/75">{{ totalTimecode }}</span>
               </div>
 
               <div class="flex items-center gap-1.5">
                 <button
                   type="button"
-                  class="btn btn-xs"
+                  class="btn btn-sm"
                   :class="playbackState.clipAudioMuted ? 'btn-warning btn-outline' : 'btn-ghost'"
                   :aria-pressed="playbackState.clipAudioMuted"
                   @click="toggleClipAudioMute"
@@ -990,7 +994,7 @@ onUnmounted(() => {
                 </button>
                 <button
                   type="button"
-                  class="btn btn-xs"
+                  class="btn btn-sm"
                   :class="playbackState.musicMuted ? 'btn-warning btn-outline' : 'btn-ghost'"
                   :aria-pressed="playbackState.musicMuted"
                   @click="toggleMusicMute"
@@ -1010,12 +1014,13 @@ onUnmounted(() => {
           <div
             class="flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-2.5"
           >
+            <!-- Globale Timeline-Steuerung -->
             <div class="flex flex-wrap items-center gap-2">
               <!-- Undo / Redo -->
               <div class="join">
                 <button
                   type="button"
-                  class="btn btn-xs btn-ghost join-item border border-base-300"
+                  class="btn btn-sm btn-ghost join-item border border-base-300"
                   :disabled="!history.canUndo || store.isBusy"
                   :title="undoTooltip"
                   @click="history.undo()"
@@ -1024,7 +1029,7 @@ onUnmounted(() => {
                 </button>
                 <button
                   type="button"
-                  class="btn btn-xs btn-ghost join-item border border-base-300"
+                  class="btn btn-sm btn-ghost join-item border border-base-300"
                   :disabled="!history.canRedo || store.isBusy"
                   :title="redoTooltip"
                   @click="history.redo()"
@@ -1037,7 +1042,7 @@ onUnmounted(() => {
               <div class="join" role="group" aria-label="Bearbeitungsmodus">
                 <button
                   type="button"
-                  class="btn btn-xs join-item"
+                  class="btn btn-sm join-item"
                   :class="
                     editMode === 'select' ? 'btn-primary' : 'btn-ghost border border-base-300'
                   "
@@ -1048,7 +1053,7 @@ onUnmounted(() => {
                 </button>
                 <button
                   type="button"
-                  class="btn btn-xs join-item"
+                  class="btn btn-sm join-item"
                   :class="editMode === 'slip' ? 'btn-primary' : 'btn-ghost border border-base-300'"
                   :aria-pressed="editMode === 'slip'"
                   @click="editMode = 'slip'"
@@ -1057,94 +1062,114 @@ onUnmounted(() => {
                 </button>
               </div>
 
-              <span class="text-xs text-base-content/60">Alt = Einrasten aus</span>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-1.5">
-              <span
-                v-if="selectedEntry?.skipOrMoveReason"
-                class="badge badge-soft badge-info badge-sm max-w-64"
-                :title="selectedEntry.skipOrMoveReason"
-              >
-                <span class="truncate">{{ selectedEntry.skipOrMoveReason }}</span>
-              </span>
-
-              <!-- J/L-Cut Quick-Editor für ausgewählten Clip -->
-              <div
-                v-if="selectedEntry !== null"
-                class="flex flex-wrap items-center gap-2 rounded-field border border-base-300 bg-base-100 px-2 py-0.5"
-                role="group"
-                aria-label="J/L-Cut Frames für ausgewählten Clip"
-              >
-                <label class="flex items-center gap-1 text-xs text-base-content/75">
-                  <span class="whitespace-nowrap">J-Cut (Fr.)</span>
-                  <input
-                    type="number"
-                    :min="MIN_JL_CUT_FRAMES"
-                    :max="MAX_JL_CUT_FRAMES"
-                    step="1"
-                    class="input input-xs w-14 text-right font-mono tabular-nums"
-                    :value="selectedJCutFrames"
-                    :disabled="store.isBusy"
-                    aria-label="J-Cut Frames"
-                    @change="onSelectedJCutChange"
-                  />
-                </label>
-                <label class="flex items-center gap-1 text-xs text-base-content/75">
-                  <span class="whitespace-nowrap">L-Cut (Fr.)</span>
-                  <input
-                    type="number"
-                    :min="MIN_JL_CUT_FRAMES"
-                    :max="MAX_JL_CUT_FRAMES"
-                    step="1"
-                    class="input input-xs w-14 text-right font-mono tabular-nums"
-                    :value="selectedLCutFrames"
-                    :disabled="store.isBusy"
-                    aria-label="L-Cut Frames"
-                    @change="onSelectedLCutChange"
-                  />
-                </label>
-              </div>
-
-              <!-- Ausgewählter Clip: Sperren, Alternativen, Entfernen -->
               <button
                 type="button"
-                class="btn btn-xs"
-                :class="isSelectedLocked ? 'btn-accent' : 'btn-outline'"
-                :disabled="selectedEntryIndex === null || store.isBusy"
-                @click="handleToggleLockSelected"
-              >
-                {{ isSelectedLocked ? 'Entsperren' : 'Sperren' }}
-              </button>
-              <button
-                type="button"
-                class="btn btn-xs"
-                :class="showAlternatives ? 'btn-secondary' : 'btn-outline'"
-                :disabled="(selectedEntryIndex === null && !showAlternatives) || store.isBusy"
-                :aria-pressed="showAlternatives"
-                @click="showAlternatives = !showAlternatives"
-              >
-                Alternativen
-              </button>
-              <button
-                type="button"
-                class="btn btn-xs btn-outline btn-error"
-                :disabled="selectedEntryIndex === null || store.isBusy"
-                title="Ausgewählten Clip entfernen (Entf)"
-                @click="handleRemoveSelectedEntry"
-              >
-                Entfernen
-              </button>
-
-              <button
-                type="button"
-                class="btn btn-xs btn-secondary"
+                class="btn btn-sm btn-secondary"
                 :disabled="store.isBusy"
                 title="Ungesperrte Clips neu planen, gesperrte behalten"
                 @click="handleRecalculateCutPlan"
               >
                 Neu berechnen
               </button>
+
+              <span class="text-xs text-base-content/70">Alt = Einrasten aus</span>
+            </div>
+
+            <div class="divider divider-horizontal mx-0 hidden sm:flex" aria-hidden="true"></div>
+
+            <!-- Ausgewählter Clip -->
+            <div class="flex flex-wrap items-center gap-2">
+              <template v-if="selectedEntry !== null">
+                <span
+                  v-if="selectedEntry.skipOrMoveReason"
+                  class="badge badge-soft badge-info badge-sm max-w-64"
+                  :title="selectedEntry.skipOrMoveReason"
+                >
+                  <span class="truncate">{{ selectedEntry.skipOrMoveReason }}</span>
+                </span>
+
+                <!-- J/L-Cut Quick-Editor für ausgewählten Clip -->
+                <div
+                  class="flex flex-wrap items-center gap-2 rounded-field border border-base-300 bg-base-100 px-2 py-1"
+                  role="group"
+                  aria-label="J/L-Cut Frames für ausgewählten Clip"
+                >
+                  <label class="flex items-center gap-1.5 text-xs text-base-content/75">
+                    <span class="whitespace-nowrap">J-Cut (Fr.)</span>
+                    <input
+                      type="number"
+                      :min="MIN_JL_CUT_FRAMES"
+                      :max="MAX_JL_CUT_FRAMES"
+                      step="1"
+                      class="input input-sm w-16 text-right font-mono tabular-nums"
+                      :value="selectedJCutFrames"
+                      :disabled="store.isBusy"
+                      aria-label="J-Cut Frames"
+                      @change="onSelectedJCutChange"
+                    />
+                  </label>
+                  <label class="flex items-center gap-1.5 text-xs text-base-content/75">
+                    <span class="whitespace-nowrap">L-Cut (Fr.)</span>
+                    <input
+                      type="number"
+                      :min="MIN_JL_CUT_FRAMES"
+                      :max="MAX_JL_CUT_FRAMES"
+                      step="1"
+                      class="input input-sm w-16 text-right font-mono tabular-nums"
+                      :value="selectedLCutFrames"
+                      :disabled="store.isBusy"
+                      aria-label="L-Cut Frames"
+                      @change="onSelectedLCutChange"
+                    />
+                  </label>
+                </div>
+
+                <!-- Ausgewählter Clip: Sperren, Alternativen, Entfernen -->
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  :class="isSelectedLocked ? 'btn-accent' : 'btn-outline'"
+                  :disabled="store.isBusy"
+                  @click="handleToggleLockSelected"
+                >
+                  {{ isSelectedLocked ? 'Entsperren' : 'Sperren' }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  :class="showAlternatives ? 'btn-secondary' : 'btn-outline'"
+                  :disabled="store.isBusy"
+                  :aria-pressed="showAlternatives"
+                  @click="showAlternatives = !showAlternatives"
+                >
+                  Alternativen
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-outline btn-error"
+                  :disabled="store.isBusy"
+                  title="Ausgewählten Clip entfernen (Entf)"
+                  @click="handleRemoveSelectedEntry"
+                >
+                  Entfernen
+                </button>
+              </template>
+
+              <template v-else>
+                <span class="text-xs text-base-content/70">
+                  Clip in der Timeline anklicken zum Bearbeiten
+                </span>
+                <button
+                  v-if="showAlternatives"
+                  type="button"
+                  class="btn btn-sm btn-secondary"
+                  :disabled="store.isBusy"
+                  :aria-pressed="showAlternatives"
+                  @click="showAlternatives = !showAlternatives"
+                >
+                  Alternativen
+                </button>
+              </template>
             </div>
           </div>
 
@@ -1184,13 +1209,13 @@ onUnmounted(() => {
                   <h3 class="text-sm font-semibold text-base-content">
                     Alternativen &amp; Einfügen
                   </h3>
-                  <p class="text-xs text-base-content/65">
+                  <p class="text-xs text-base-content/70">
                     {{ alternativeCandidates.length }} verfügbare Clips
                   </p>
                 </div>
                 <button
                   type="button"
-                  class="btn btn-xs btn-ghost"
+                  class="btn btn-sm btn-square btn-ghost"
                   aria-label="Alternativen schließen"
                   @click="showAlternatives = false"
                 >
@@ -1209,7 +1234,7 @@ onUnmounted(() => {
 
               <div
                 v-if="alternativeCandidates.length === 0"
-                class="py-6 text-center text-xs text-base-content/65"
+                class="py-6 text-center text-xs text-base-content/70"
               >
                 Keine weiteren nicht-aussortierten Clips im Projekt verfügbar.
               </div>
@@ -1237,7 +1262,7 @@ onUnmounted(() => {
                       {{ candidate.fileName }}
                     </p>
                     <div class="mt-0.5 flex flex-wrap items-center gap-1">
-                      <span class="truncate text-[11px] text-base-content/65">
+                      <span class="truncate text-[11px] text-base-content/70">
                         {{ candidate.cameraLabel }}
                       </span>
                       <span
@@ -1268,7 +1293,7 @@ onUnmounted(() => {
                   <div class="flex shrink-0 flex-col gap-1">
                     <button
                       type="button"
-                      class="btn btn-xs btn-primary"
+                      class="btn btn-sm btn-primary"
                       :disabled="selectedEntryIndex === null || store.isBusy"
                       @click="handleReplaceWithCandidate(candidate.clip)"
                     >
@@ -1276,7 +1301,7 @@ onUnmounted(() => {
                     </button>
                     <button
                       type="button"
-                      class="btn btn-xs btn-outline"
+                      class="btn btn-sm btn-outline"
                       :disabled="store.isBusy"
                       @click="handleInsertCandidate(candidate.clip)"
                     >

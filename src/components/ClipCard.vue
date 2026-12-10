@@ -255,7 +255,7 @@ function decide(decision: ClipDecision): void {
       />
       <div
         v-else
-        class="flex h-full w-full flex-col items-center justify-center gap-1 px-4 text-center text-xs text-base-content/50"
+        class="flex h-full w-full flex-col items-center justify-center gap-1 px-4 text-center text-xs text-base-content/70"
       >
         <span class="font-medium">
           {{
@@ -326,7 +326,7 @@ function decide(decision: ClipDecision): void {
         <p v-if="metadataLine" class="truncate text-xs text-base-content/70" :title="metadataLine">
           {{ metadataLine }}
         </p>
-        <p v-else class="text-xs text-base-content/50">Keine Aufnahmedaten vorhanden</p>
+        <p v-else class="text-xs text-base-content/70">Keine Aufnahmedaten vorhanden</p>
       </div>
 
       <!-- Technische Badges -->

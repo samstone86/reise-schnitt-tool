@@ -25,6 +25,7 @@
 ### Changed
 - Rebrand application, identifiers, icons, CI artifacts, and documentation to **Leonardo PreCut** with a new custom app logo
 - Name project files `project-<Projektname>.json` (with backward-compatible support for legacy `project.json` and direct `.json` file picker)
+- Polish UI/UX across all 5 views (`main.css`, `App.vue`, `ImportView.vue`, `ReviewView.vue`, `ClipCard.vue`, `RulesView.vue`, `TimelineView.vue`, `ExportView.vue`): fix `ImportView` open-project flex-grow gap & collapsible project switcher, improve step-circle & input border contrast, add sticky single-CTA action bar & disabled dimming in `RulesView`, enlarge `TimelineView` toolbar/music targets (`btn-sm`) with global/clip grouping, and harden responsive `App` stepper & `ExportView` stats
 
 ### Fixed
 - Fix Trimm-Modus select/fieldset horizontal overflow caused by non-wrapping daisyUI `.label` hint text in `RulesView.vue` and `ImportView.vue`

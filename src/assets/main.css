@@ -46,3 +46,18 @@
   --depth: 1;
   --noise: 0;
 }
+
+.step-accent::after {
+  color: var(--color-accent-content);
+  font-weight: 700;
+}
+
+.step-primary::after {
+  color: var(--color-primary-content);
+  font-weight: 700;
+}
+
+.input:not(:focus):not(:focus-within):not(:disabled),
+.select:not(:focus):not(:focus-within):not(:disabled) {
+  border-color: color-mix(in oklch, var(--color-base-content) 18%, transparent);
+}

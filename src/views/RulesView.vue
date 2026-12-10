@@ -371,7 +371,7 @@ async function handleGenerateCutPlan(): Promise<void> {
           </fieldset>
 
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <fieldset class="fieldset">
+            <fieldset class="fieldset min-w-0">
               <legend class="fieldset-legend">Min. Cliplänge (Sek.)</legend>
               <input
                 v-model.number="rulesForm.minClipDurationSecs"
@@ -384,7 +384,7 @@ async function handleGenerateCutPlan(): Promise<void> {
               />
             </fieldset>
 
-            <fieldset class="fieldset">
+            <fieldset class="fieldset min-w-0">
               <legend class="fieldset-legend">Max. Cliplänge (Sek.)</legend>
               <input
                 v-model.number="maxLengthInput"
@@ -395,7 +395,7 @@ async function handleGenerateCutPlan(): Promise<void> {
                 class="input w-full"
                 :disabled="store.isBusy || unlimitedMaxLength"
               />
-              <label class="label cursor-pointer justify-start gap-2">
+              <label class="flex cursor-pointer items-center gap-2 pt-1 text-sm">
                 <input
                   v-model="unlimitedMaxLength"
                   type="checkbox"
@@ -412,7 +412,7 @@ async function handleGenerateCutPlan(): Promise<void> {
           </div>
 
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <fieldset class="fieldset">
+            <fieldset class="fieldset min-w-0">
               <legend class="fieldset-legend">
                 Min. Qualitäts-Score ({{ Number(rulesForm.minQualityScore).toFixed(2) }})
               </legend>
@@ -430,7 +430,7 @@ async function handleGenerateCutPlan(): Promise<void> {
               </p>
             </fieldset>
 
-            <fieldset class="fieldset">
+            <fieldset class="fieldset min-w-0">
               <legend class="fieldset-legend">Sortierung in der Timeline</legend>
               <select v-model="rulesForm.sortOrder" class="select w-full" :disabled="store.isBusy">
                 <option value="chronological">Aufnahmezeit (chronologisch)</option>
@@ -447,7 +447,7 @@ async function handleGenerateCutPlan(): Promise<void> {
         <div class="card-body space-y-4">
           <h2 class="card-title">Audio-Trimmen &amp; O-Ton-Normalisierung</h2>
 
-          <fieldset class="fieldset space-y-2">
+          <fieldset class="fieldset min-w-0 space-y-2">
             <legend class="fieldset-legend">Audio-bewusstes Trimmen</legend>
 
             <label class="flex cursor-pointer items-center justify-between gap-4 py-1">
@@ -460,60 +460,65 @@ async function handleGenerateCutPlan(): Promise<void> {
               />
             </label>
 
-            <label class="flex cursor-pointer items-center justify-between gap-4 py-1">
-              <span class="text-sm">Sprache schützen (nicht in Kommentare schneiden)</span>
-              <input
-                v-model="rulesForm.audioTrim.protectSpeech"
-                type="checkbox"
-                class="toggle toggle-accent"
-                :disabled="store.isBusy || !rulesForm.audioTrim.enabled"
-              />
-            </label>
-
-            <label class="flex cursor-pointer items-center justify-between gap-4 py-1">
-              <span class="text-sm">End-Klicks entfernen (Kamera-Stopp-Geräusch)</span>
-              <input
-                v-model="rulesForm.audioTrim.removeEndClicks"
-                type="checkbox"
-                class="toggle toggle-accent"
-                :disabled="store.isBusy || !rulesForm.audioTrim.enabled"
-              />
-            </label>
-
-            <div class="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
-              <fieldset class="fieldset">
-                <legend class="fieldset-legend">Sprach-Vorlauf (Sek.)</legend>
+            <div
+              class="space-y-2"
+              :class="{ 'opacity-55 transition-opacity': !rulesForm.audioTrim.enabled }"
+            >
+              <label class="flex cursor-pointer items-center justify-between gap-4 py-1">
+                <span class="text-sm">Sprache schützen (nicht in Kommentare schneiden)</span>
                 <input
-                  v-model.number="rulesForm.audioTrim.speechPreRollSecs"
-                  type="number"
-                  min="0"
-                  max="5"
-                  step="0.25"
-                  class="input w-full"
+                  v-model="rulesForm.audioTrim.protectSpeech"
+                  type="checkbox"
+                  class="toggle toggle-accent"
                   :disabled="store.isBusy || !rulesForm.audioTrim.enabled"
                 />
-                <p class="text-xs text-base-content/70">Standard: 1,0 s vor Sprache.</p>
-              </fieldset>
+              </label>
 
-              <fieldset class="fieldset">
-                <legend class="fieldset-legend">Suchfenster am Clip-Anfang (Sek.)</legend>
+              <label class="flex cursor-pointer items-center justify-between gap-4 py-1">
+                <span class="text-sm">End-Klicks entfernen (Kamera-Stopp-Geräusch)</span>
                 <input
-                  v-model.number="rulesForm.audioTrim.speechSearchWindowSecs"
-                  type="number"
-                  min="1"
-                  max="15"
-                  step="0.5"
-                  class="input w-full"
+                  v-model="rulesForm.audioTrim.removeEndClicks"
+                  type="checkbox"
+                  class="toggle toggle-accent"
                   :disabled="store.isBusy || !rulesForm.audioTrim.enabled"
                 />
-                <p class="text-xs text-base-content/70">Standard: erste 6,0 s.</p>
-              </fieldset>
+              </label>
+
+              <div class="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
+                <fieldset class="fieldset min-w-0">
+                  <legend class="fieldset-legend">Sprach-Vorlauf (Sek.)</legend>
+                  <input
+                    v-model.number="rulesForm.audioTrim.speechPreRollSecs"
+                    type="number"
+                    min="0"
+                    max="5"
+                    step="0.25"
+                    class="input w-full"
+                    :disabled="store.isBusy || !rulesForm.audioTrim.enabled"
+                  />
+                  <p class="text-xs text-base-content/70">Standard: 1,0 s vor Sprache.</p>
+                </fieldset>
+
+                <fieldset class="fieldset min-w-0">
+                  <legend class="fieldset-legend">Suchfenster am Clip-Anfang (Sek.)</legend>
+                  <input
+                    v-model.number="rulesForm.audioTrim.speechSearchWindowSecs"
+                    type="number"
+                    min="1"
+                    max="15"
+                    step="0.5"
+                    class="input w-full"
+                    :disabled="store.isBusy || !rulesForm.audioTrim.enabled"
+                  />
+                  <p class="text-xs text-base-content/70">Standard: erste 6,0 s.</p>
+                </fieldset>
+              </div>
             </div>
           </fieldset>
 
           <div class="divider my-0"></div>
 
-          <fieldset class="fieldset space-y-3">
+          <fieldset class="fieldset min-w-0 space-y-3">
             <legend class="fieldset-legend">O-Ton-Normalisierung</legend>
 
             <label class="flex cursor-pointer items-center justify-between gap-4">
@@ -526,8 +531,11 @@ async function handleGenerateCutPlan(): Promise<void> {
               />
             </label>
 
-            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <fieldset class="fieldset">
+            <div
+              class="grid grid-cols-1 gap-4 sm:grid-cols-2"
+              :class="{ 'opacity-55 transition-opacity': !rulesForm.audioNormalization.enabled }"
+            >
+              <fieldset class="fieldset min-w-0">
                 <legend class="fieldset-legend">Zielpegel (dBFS)</legend>
                 <input
                   v-model.number="rulesForm.audioNormalization.targetRmsDb"
@@ -541,7 +549,7 @@ async function handleGenerateCutPlan(): Promise<void> {
                 <p class="text-xs text-base-content/70">Empfohlen: -18 dB.</p>
               </fieldset>
 
-              <fieldset class="fieldset">
+              <fieldset class="fieldset min-w-0">
                 <legend class="fieldset-legend">Max. Verstärkung / Gain (dB)</legend>
                 <input
                   v-model.number="rulesForm.audioNormalization.maxGainDb"
@@ -696,7 +704,10 @@ async function handleGenerateCutPlan(): Promise<void> {
           </label>
 
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <fieldset class="fieldset min-w-0">
+            <fieldset
+              class="fieldset min-w-0"
+              :class="{ 'opacity-55 transition-opacity': !rulesForm.jlCuts.enabled }"
+            >
               <legend class="fieldset-legend">Standard J-Cut (Frames)</legend>
               <input
                 v-model.number="rulesForm.jlCuts.defaultJFrames"
@@ -712,7 +723,10 @@ async function handleGenerateCutPlan(): Promise<void> {
               </p>
             </fieldset>
 
-            <fieldset class="fieldset min-w-0">
+            <fieldset
+              class="fieldset min-w-0"
+              :class="{ 'opacity-55 transition-opacity': !rulesForm.jlCuts.enabled }"
+            >
               <legend class="fieldset-legend">Standard L-Cut (Frames)</legend>
               <input
                 v-model.number="rulesForm.jlCuts.defaultLFrames"
@@ -762,173 +776,193 @@ async function handleGenerateCutPlan(): Promise<void> {
             />
           </label>
 
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <fieldset class="fieldset min-w-0">
-              <legend class="fieldset-legend">Einblenden (Sek.)</legend>
-              <input
-                v-model.number="rulesForm.music.fadeInSecs"
-                type="number"
-                min="0"
-                max="15"
-                step="0.5"
-                class="input w-full"
-                :disabled="store.isBusy || !rulesForm.music.enabled"
-              />
-              <p class="text-xs leading-relaxed text-base-content/70">Standard: 1,5 s.</p>
-            </fieldset>
+          <div
+            class="space-y-4"
+            :class="{ 'opacity-55 transition-opacity': !rulesForm.music.enabled }"
+          >
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <fieldset class="fieldset min-w-0">
+                <legend class="fieldset-legend">Einblenden (Sek.)</legend>
+                <input
+                  v-model.number="rulesForm.music.fadeInSecs"
+                  type="number"
+                  min="0"
+                  max="15"
+                  step="0.5"
+                  class="input w-full"
+                  :disabled="store.isBusy || !rulesForm.music.enabled"
+                />
+                <p class="text-xs leading-relaxed text-base-content/70">Standard: 1,5 s.</p>
+              </fieldset>
 
-            <fieldset class="fieldset min-w-0">
-              <legend class="fieldset-legend">Ausblenden (Sek.)</legend>
-              <input
-                v-model.number="rulesForm.music.fadeOutSecs"
-                type="number"
-                min="0"
-                max="15"
-                step="0.5"
-                class="input w-full"
-                :disabled="store.isBusy || !rulesForm.music.enabled"
-              />
-              <p class="text-xs leading-relaxed text-base-content/70">Standard: 2,0 s.</p>
-            </fieldset>
+              <fieldset class="fieldset min-w-0">
+                <legend class="fieldset-legend">Ausblenden (Sek.)</legend>
+                <input
+                  v-model.number="rulesForm.music.fadeOutSecs"
+                  type="number"
+                  min="0"
+                  max="15"
+                  step="0.5"
+                  class="input w-full"
+                  :disabled="store.isBusy || !rulesForm.music.enabled"
+                />
+                <p class="text-xs leading-relaxed text-base-content/70">Standard: 2,0 s.</p>
+              </fieldset>
 
-            <fieldset class="fieldset min-w-0">
-              <legend class="fieldset-legend">Crossfade zwischen Tracks (Sek.)</legend>
-              <input
-                v-model.number="rulesForm.music.crossfadeSecs"
-                type="number"
-                min="0"
-                max="15"
-                step="0.5"
-                class="input w-full"
-                :disabled="store.isBusy || !rulesForm.music.enabled"
-              />
-              <p class="text-xs leading-relaxed text-base-content/70">
-                Überblendung aufeinanderfolgender Musiktitel.
-              </p>
-            </fieldset>
+              <fieldset class="fieldset min-w-0">
+                <legend class="fieldset-legend">Crossfade zwischen Tracks (Sek.)</legend>
+                <input
+                  v-model.number="rulesForm.music.crossfadeSecs"
+                  type="number"
+                  min="0"
+                  max="15"
+                  step="0.5"
+                  class="input w-full"
+                  :disabled="store.isBusy || !rulesForm.music.enabled"
+                />
+                <p class="text-xs leading-relaxed text-base-content/70">
+                  Überblendung aufeinanderfolgender Musiktitel.
+                </p>
+              </fieldset>
 
-            <fieldset class="fieldset min-w-0">
-              <legend class="fieldset-legend">Clip-Ton ohne Sprache (dB)</legend>
+              <fieldset class="fieldset min-w-0">
+                <legend class="fieldset-legend">Clip-Ton ohne Sprache (dB)</legend>
+                <input
+                  v-model.number="rulesForm.music.nonSpeechClipGainDb"
+                  type="number"
+                  min="-60"
+                  max="0"
+                  step="1"
+                  class="input w-full"
+                  :disabled="store.isBusy || !rulesForm.music.enabled"
+                />
+                <p class="text-xs leading-relaxed text-base-content/70">
+                  Pegel für Clips ohne Sprache bei aktiver Musik (-60 bis 0 dB).
+                </p>
+              </fieldset>
+            </div>
+
+            <label class="flex cursor-pointer items-center justify-between gap-4 py-1">
+              <span class="text-sm">Automatisches Ducking bei Sprache</span>
               <input
-                v-model.number="rulesForm.music.nonSpeechClipGainDb"
-                type="number"
-                min="-60"
-                max="0"
-                step="1"
-                class="input w-full"
+                v-model="rulesForm.music.duckingEnabled"
+                type="checkbox"
+                class="toggle toggle-accent"
                 :disabled="store.isBusy || !rulesForm.music.enabled"
               />
-              <p class="text-xs leading-relaxed text-base-content/70">
-                Pegel für Clips ohne Sprache bei aktiver Musik (-60 bis 0 dB).
-              </p>
-            </fieldset>
+            </label>
           </div>
 
-          <label class="flex cursor-pointer items-center justify-between gap-4 py-1">
-            <span class="text-sm">Automatisches Ducking bei Sprache</span>
-            <input
-              v-model="rulesForm.music.duckingEnabled"
-              type="checkbox"
-              class="toggle toggle-accent"
-              :disabled="store.isBusy || !rulesForm.music.enabled"
-            />
-          </label>
-
-          <fieldset class="fieldset min-w-0">
-            <legend class="fieldset-legend flex w-full items-center justify-between gap-2">
-              <span>Ducking-Absenkung (dB)</span>
-              <span class="font-mono text-xs text-primary tabular-nums">
-                {{ Number(rulesForm.music.duckDb).toFixed(0) }} dB
-              </span>
-            </legend>
-            <input
-              v-model.number="rulesForm.music.duckDb"
-              type="range"
-              min="-36"
-              max="0"
-              step="1"
-              class="range range-primary range-sm w-full"
-              :disabled="
-                store.isBusy || !rulesForm.music.enabled || !rulesForm.music.duckingEnabled
-              "
-            />
-            <p class="text-xs leading-relaxed text-base-content/70">
-              Senkt die Musik bei erkannter Sprache ab (-36 bis 0 dB, Standard: -18 dB).
-            </p>
-          </fieldset>
-
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div
+            class="space-y-4"
+            :class="{
+              'opacity-55 transition-opacity':
+                !rulesForm.music.enabled || !rulesForm.music.duckingEnabled,
+            }"
+          >
             <fieldset class="fieldset min-w-0">
-              <legend class="fieldset-legend">Vorlauf / Lead-In (Sek.)</legend>
+              <legend class="fieldset-legend flex w-full items-center justify-between gap-2">
+                <span>Ducking-Absenkung (dB)</span>
+                <span class="font-mono text-xs text-primary tabular-nums">
+                  {{ Number(rulesForm.music.duckDb).toFixed(0) }} dB
+                </span>
+              </legend>
               <input
-                v-model.number="rulesForm.music.duckLeadInSecs"
-                type="number"
-                min="0"
-                max="3"
-                step="0.05"
-                class="input w-full"
+                v-model.number="rulesForm.music.duckDb"
+                type="range"
+                min="-36"
+                max="0"
+                step="1"
+                class="range range-primary range-sm w-full"
                 :disabled="
                   store.isBusy || !rulesForm.music.enabled || !rulesForm.music.duckingEnabled
                 "
               />
               <p class="text-xs leading-relaxed text-base-content/70">
-                Beginnt Absenkung vor Sprachbeginn.
+                Senkt die Musik bei erkannter Sprache ab (-36 bis 0 dB, Standard: -18 dB).
               </p>
             </fieldset>
 
-            <fieldset class="fieldset min-w-0">
-              <legend class="fieldset-legend">Nachlauf / Hold-Out (Sek.)</legend>
-              <input
-                v-model.number="rulesForm.music.duckHoldOutSecs"
-                type="number"
-                min="0"
-                max="5"
-                step="0.1"
-                class="input w-full"
-                :disabled="
-                  store.isBusy || !rulesForm.music.enabled || !rulesForm.music.duckingEnabled
-                "
-              />
-              <p class="text-xs leading-relaxed text-base-content/70">
-                Hält Musik nach Sprachende kurz leise.
-              </p>
-            </fieldset>
+            <details class="collapse collapse-arrow border border-base-300 bg-base-100">
+              <summary class="collapse-title py-2.5 text-sm font-medium">
+                Erweiterte Ducking-Feineinstellung (Vorlauf, Nachlauf, Rampe, Lücken)
+              </summary>
+              <div class="collapse-content pt-1">
+                <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <fieldset class="fieldset min-w-0">
+                    <legend class="fieldset-legend">Vorlauf / Lead-In (Sek.)</legend>
+                    <input
+                      v-model.number="rulesForm.music.duckLeadInSecs"
+                      type="number"
+                      min="0"
+                      max="3"
+                      step="0.05"
+                      class="input w-full"
+                      :disabled="
+                        store.isBusy || !rulesForm.music.enabled || !rulesForm.music.duckingEnabled
+                      "
+                    />
+                    <p class="text-xs leading-relaxed text-base-content/70">
+                      Beginnt Absenkung vor Sprachbeginn.
+                    </p>
+                  </fieldset>
 
-            <fieldset class="fieldset min-w-0">
-              <legend class="fieldset-legend">Rampenlänge (Sek.)</legend>
-              <input
-                v-model.number="rulesForm.music.duckRampSecs"
-                type="number"
-                min="0.05"
-                max="3"
-                step="0.05"
-                class="input w-full"
-                :disabled="
-                  store.isBusy || !rulesForm.music.enabled || !rulesForm.music.duckingEnabled
-                "
-              />
-              <p class="text-xs leading-relaxed text-base-content/70">
-                Übergangszeit beim Ab- und Aufblenden.
-              </p>
-            </fieldset>
+                  <fieldset class="fieldset min-w-0">
+                    <legend class="fieldset-legend">Nachlauf / Hold-Out (Sek.)</legend>
+                    <input
+                      v-model.number="rulesForm.music.duckHoldOutSecs"
+                      type="number"
+                      min="0"
+                      max="5"
+                      step="0.1"
+                      class="input w-full"
+                      :disabled="
+                        store.isBusy || !rulesForm.music.enabled || !rulesForm.music.duckingEnabled
+                      "
+                    />
+                    <p class="text-xs leading-relaxed text-base-content/70">
+                      Hält Musik nach Sprachende kurz leise.
+                    </p>
+                  </fieldset>
 
-            <fieldset class="fieldset min-w-0">
-              <legend class="fieldset-legend">Lücken überbrücken (Sek.)</legend>
-              <input
-                v-model.number="rulesForm.music.gapBridgeSecs"
-                type="number"
-                min="0"
-                max="10"
-                step="0.25"
-                class="input w-full"
-                :disabled="
-                  store.isBusy || !rulesForm.music.enabled || !rulesForm.music.duckingEnabled
-                "
-              />
-              <p class="text-xs leading-relaxed text-base-content/70">
-                Kurze Sprechpausen bleiben geduckt ohne Pumpen.
-              </p>
-            </fieldset>
+                  <fieldset class="fieldset min-w-0">
+                    <legend class="fieldset-legend">Rampenlänge (Sek.)</legend>
+                    <input
+                      v-model.number="rulesForm.music.duckRampSecs"
+                      type="number"
+                      min="0.05"
+                      max="3"
+                      step="0.05"
+                      class="input w-full"
+                      :disabled="
+                        store.isBusy || !rulesForm.music.enabled || !rulesForm.music.duckingEnabled
+                      "
+                    />
+                    <p class="text-xs leading-relaxed text-base-content/70">
+                      Übergangszeit beim Ab- und Aufblenden.
+                    </p>
+                  </fieldset>
+
+                  <fieldset class="fieldset min-w-0">
+                    <legend class="fieldset-legend">Lücken überbrücken (Sek.)</legend>
+                    <input
+                      v-model.number="rulesForm.music.gapBridgeSecs"
+                      type="number"
+                      min="0"
+                      max="10"
+                      step="0.25"
+                      class="input w-full"
+                      :disabled="
+                        store.isBusy || !rulesForm.music.enabled || !rulesForm.music.duckingEnabled
+                      "
+                    />
+                    <p class="text-xs leading-relaxed text-base-content/70">
+                      Kurze Sprechpausen bleiben geduckt ohne Pumpen.
+                    </p>
+                  </fieldset>
+                </div>
+              </div>
+            </details>
           </div>
         </fieldset>
       </div>
@@ -968,8 +1002,11 @@ async function handleGenerateCutPlan(): Promise<void> {
 
             <div v-if="isCustomResolution" class="mt-2 grid grid-cols-2 gap-2">
               <div>
-                <label class="mb-1 block text-xs text-base-content/70">Breite (px)</label>
+                <label for="custom-width" class="mb-1 block text-xs text-base-content/70">
+                  Breite (px)
+                </label>
                 <input
+                  id="custom-width"
                   v-model.number="timelineForm.width"
                   type="number"
                   min="16"
@@ -980,8 +1017,11 @@ async function handleGenerateCutPlan(): Promise<void> {
                 />
               </div>
               <div>
-                <label class="mb-1 block text-xs text-base-content/70">Höhe (px)</label>
+                <label for="custom-height" class="mb-1 block text-xs text-base-content/70">
+                  Höhe (px)
+                </label>
                 <input
+                  id="custom-height"
                   v-model.number="timelineForm.height"
                   type="number"
                   min="16"
@@ -998,7 +1038,7 @@ async function handleGenerateCutPlan(): Promise<void> {
             </p>
           </fieldset>
 
-          <fieldset class="fieldset">
+          <fieldset class="fieldset min-w-0">
             <legend class="fieldset-legend">FCPXML-Version</legend>
             <select
               v-model="timelineForm.fcpxmlVersion"
@@ -1022,74 +1062,78 @@ async function handleGenerateCutPlan(): Promise<void> {
             ein.
           </span>
         </div>
-
-        <div class="card-actions flex-wrap items-center justify-between gap-2 pt-4">
-          <div class="flex flex-wrap items-center gap-2">
-            <span
-              v-if="store.hasProject && hasUnsavedChanges"
-              class="badge badge-soft badge-warning"
-            >
-              Ungespeicherte Änderungen
-            </span>
-            <button
-              v-if="store.hasProject && hasUnsavedChanges"
-              type="button"
-              class="btn btn-sm btn-ghost"
-              :disabled="store.isBusy"
-              @click="syncFromStore"
-            >
-              Zurücksetzen
-            </button>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-2">
-            <div v-if="isRulesStepReady" class="aura aura-dual aura-sm text-primary bg-accent">
-              <button
-                type="button"
-                class="btn btn-primary"
-                :disabled="store.isBusy"
-                @click="store.setActiveTab('timeline')"
-              >
-                Weiter zu 4. Timeline &amp; Musik
-              </button>
-            </div>
-            <button
-              v-else-if="store.hasProject && store.hasCutPlan"
-              type="button"
-              class="btn btn-outline"
-              :disabled="store.isBusy"
-              @click="store.setActiveTab('timeline')"
-            >
-              Weiter zu 4. Timeline &amp; Musik
-            </button>
-            <button
-              type="button"
-              class="btn btn-secondary"
-              :disabled="
-                !store.hasProject ||
-                store.isBusy ||
-                hasLengthValidationError ||
-                hasResolutionValidationError
-              "
-              @click="handleGenerateCutPlan"
-            >
-              Schnittplan berechnen
-            </button>
-            <button
-              type="submit"
-              class="btn btn-primary"
-              :disabled="
-                !store.hasProject ||
-                store.isBusy ||
-                hasLengthValidationError ||
-                hasResolutionValidationError
-              "
-            >
-              Regeln &amp; Timeline speichern
-            </button>
-          </div>
-        </div>
       </div>
     </section>
+
+    <div
+      class="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-box border border-base-300 bg-base-200/95 p-3.5 shadow-lg backdrop-blur"
+    >
+      <div class="flex flex-wrap items-center gap-2">
+        <span v-if="store.hasProject && hasUnsavedChanges" class="badge badge-soft badge-warning">
+          Ungespeicherte Änderungen
+        </span>
+        <button
+          v-if="store.hasProject && hasUnsavedChanges"
+          type="button"
+          class="btn btn-sm btn-ghost"
+          :disabled="store.isBusy"
+          @click="syncFromStore"
+        >
+          Zurücksetzen
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <div
+          v-if="!hasUnsavedChanges && isRulesStepReady"
+          class="aura aura-dual aura-sm text-primary bg-accent"
+        >
+          <button
+            type="button"
+            class="btn btn-sm btn-primary"
+            :disabled="store.isBusy"
+            @click="store.setActiveTab('timeline')"
+          >
+            Weiter zu 4. Timeline &amp; Musik
+          </button>
+        </div>
+        <button
+          v-else-if="store.hasProject && store.hasCutPlan"
+          type="button"
+          class="btn btn-sm btn-outline"
+          :disabled="store.isBusy"
+          @click="store.setActiveTab('timeline')"
+        >
+          Weiter zu 4. Timeline &amp; Musik
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm"
+          :class="!hasUnsavedChanges && !isRulesStepReady ? 'btn-primary' : 'btn-secondary'"
+          :disabled="
+            !store.hasProject ||
+            store.isBusy ||
+            hasLengthValidationError ||
+            hasResolutionValidationError
+          "
+          @click="handleGenerateCutPlan"
+        >
+          Schnittplan berechnen
+        </button>
+        <button
+          type="submit"
+          class="btn btn-sm"
+          :class="hasUnsavedChanges ? 'btn-primary' : 'btn-outline'"
+          :disabled="
+            !store.hasProject ||
+            store.isBusy ||
+            hasLengthValidationError ||
+            hasResolutionValidationError
+          "
+        >
+          Regeln &amp; Timeline speichern
+        </button>
+      </div>
+    </div>
   </form>
 </template>

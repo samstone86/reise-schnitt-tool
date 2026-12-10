@@ -275,7 +275,7 @@ function handleAddToTimeline(clip: Clip): void {
               </span>
             </button>
             <label for="review-sort" class="text-sm text-base-content/70">Sortierung:</label>
-            <select id="review-sort" v-model="selectedSort" class="select select-sm w-60">
+            <select id="review-sort" v-model="selectedSort" class="select select-sm w-full sm:w-60">
               <option value="chronological">Aufnahmezeit (chronologisch)</option>
               <option value="timelineOrder">Timeline-Reihenfolge</option>
               <option value="score">Score</option>
@@ -380,7 +380,7 @@ function handleAddToTimeline(clip: Clip): void {
         <div v-if="store.hasCutPlan && clip.decision !== 'rejected'" class="flex justify-end">
           <button
             type="button"
-            class="btn btn-xs btn-outline btn-secondary"
+            class="btn btn-sm btn-outline btn-secondary"
             :disabled="store.isBusy"
             @click="handleAddToTimeline(clip)"
           >

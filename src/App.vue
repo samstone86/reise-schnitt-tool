@@ -104,8 +104,13 @@ onUnmounted(() => {
           <span class="text-lg font-semibold tracking-tight">Leonardo PreCut</span>
         </div>
         <span
-          class="badge badge-sm"
-          :class="store.project ? 'badge-soft badge-primary' : 'badge-ghost'"
+          class="badge badge-sm max-w-48 truncate sm:max-w-xs"
+          :class="
+            store.project
+              ? 'badge-soft badge-primary'
+              : 'badge-outline border-base-300 text-base-content/75'
+          "
+          :title="store.project?.name ?? 'Kein Projekt geöffnet'"
         >
           {{ store.project ? store.project.name : 'Kein Projekt geöffnet' }}
         </span>
@@ -119,9 +124,12 @@ onUnmounted(() => {
     </header>
 
     <!-- 5-Schritt-Prozessleiste (daisyUI steps) -->
-    <nav class="border-b border-base-300 bg-base-200/60 px-4 py-3" aria-label="Arbeitsschritte">
-      <div class="mx-auto max-w-6xl">
-        <ul class="steps steps-horizontal w-full">
+    <nav
+      class="border-b border-base-300 bg-base-200/60 px-2 py-3 sm:px-4"
+      aria-label="Arbeitsschritte"
+    >
+      <div class="mx-auto max-w-6xl overflow-x-auto">
+        <ul class="steps steps-horizontal min-w-max w-full">
           <li
             v-for="step in steps"
             :key="step.id"
@@ -226,7 +234,7 @@ onUnmounted(() => {
               :value="store.progress && store.progress.total > 0 ? store.progress.done : undefined"
               :max="store.progress && store.progress.total > 0 ? store.progress.total : 100"
             ></progress>
-            <p v-if="store.progress?.currentFile" class="truncate text-xs text-base-content/60">
+            <p v-if="store.progress?.currentFile" class="truncate text-xs text-base-content/70">
               {{ store.progress.currentFile }}
             </p>
           </div>

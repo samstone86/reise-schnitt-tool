@@ -252,28 +252,28 @@ async function handleRevealExport(): Promise<void> {
     <section
       class="stats stats-vertical w-full border border-base-300 bg-base-200 lg:stats-horizontal"
     >
-      <div class="stat">
+      <div class="stat min-w-0">
         <div class="stat-title">Projekt</div>
-        <div class="stat-value text-xl">
+        <div class="stat-value truncate text-xl" :title="store.project?.name ?? ''">
           {{ store.project ? store.project.name : 'Kein Projekt' }}
         </div>
-        <div class="stat-desc">
+        <div class="stat-desc truncate" :title="store.project?.projectDir ?? ''">
           {{ store.project ? store.project.projectDir : 'Noch nicht geöffnet' }}
         </div>
       </div>
 
-      <div class="stat">
+      <div class="stat min-w-0">
         <div class="stat-title">Timeline-Format</div>
-        <div class="stat-value text-xl">{{ resolutionLabel }}</div>
+        <div class="stat-value text-xl tabular-nums">{{ resolutionLabel }}</div>
         <div class="stat-desc">
           {{ fpsLabel }} · FCPXML {{ store.project?.timeline.fcpxmlVersion ?? '1.9' }}
         </div>
       </div>
 
-      <div class="stat">
+      <div class="stat min-w-0">
         <div class="stat-title">Export-Umfang</div>
-        <div class="stat-value text-xl">{{ exportRows.length }} Clips</div>
-        <div class="stat-desc">
+        <div class="stat-value text-xl tabular-nums">{{ exportRows.length }} Clips</div>
+        <div class="stat-desc tabular-nums">
           Gesamtdauer {{ formatTimecode(totalDurationSecs) }} ·
           {{
             hasCutPlan
@@ -292,8 +292,8 @@ async function handleRevealExport(): Promise<void> {
     <div v-if="isEmptyCutPlan" role="alert" class="alert alert-info alert-soft sm:alert-horizontal">
       <span>
         Der berechnete Schnittplan enthält keine Clips – alle Clips wurden durch die aktuellen
-        Schnittregeln ausgeschlossen oder sind zu kurz. Passen Sie im Tab „3. Schnittregeln“ die
-        Schwellenwerte an oder markieren Sie gewünschte Clips im Tab „2. Sichten“.
+        Schnittregeln ausgeschlossen oder sind zu kurz. Passen Sie im Schritt „3. Schnittregeln“ die
+        Schwellenwerte an oder markieren Sie gewünschte Clips im Schritt „2. Sichten“.
       </span>
       <div class="flex shrink-0 flex-wrap gap-2">
         <button
@@ -363,7 +363,7 @@ async function handleRevealExport(): Promise<void> {
             <label class="flex cursor-pointer items-center justify-between gap-4 py-1">
               <span
                 class="text-sm"
-                :class="{ 'text-base-content/50': !exportOptions.includeMusic }"
+                :class="{ 'text-base-content/70': !exportOptions.includeMusic }"
               >
                 Automatisches Ducking exportieren
               </span>
@@ -487,20 +487,28 @@ async function handleRevealExport(): Promise<void> {
             </thead>
             <tbody>
               <tr v-for="row in exportRows" :key="row.key">
-                <th class="font-mono text-xs text-base-content/60">{{ row.index }}</th>
+                <th class="font-mono text-xs text-base-content/70 tabular-nums">{{ row.index }}</th>
                 <td>
                   <div class="font-medium">{{ row.fileName }}</div>
                   <div
-                    class="max-w-md truncate text-xs text-base-content/60"
+                    class="max-w-md truncate text-xs text-base-content/70"
                     :title="row.sourcePath"
                   >
                     {{ row.sourcePath }}
                   </div>
                 </td>
-                <td class="text-right font-mono text-xs">{{ formatTimecode(row.inSecs) }}</td>
-                <td class="text-right font-mono text-xs">{{ formatTimecode(row.outSecs) }}</td>
-                <td class="text-right font-mono text-xs">{{ formatTimecode(row.durationSecs) }}</td>
-                <td class="text-right font-mono text-xs">{{ formatGainDb(row.gainDb) }}</td>
+                <td class="text-right font-mono text-xs tabular-nums">
+                  {{ formatTimecode(row.inSecs) }}
+                </td>
+                <td class="text-right font-mono text-xs tabular-nums">
+                  {{ formatTimecode(row.outSecs) }}
+                </td>
+                <td class="text-right font-mono text-xs tabular-nums">
+                  {{ formatTimecode(row.durationSecs) }}
+                </td>
+                <td class="text-right font-mono text-xs tabular-nums">
+                  {{ formatGainDb(row.gainDb) }}
+                </td>
                 <td>
                   <div class="flex flex-wrap gap-1">
                     <span v-if="row.speechProtected" class="badge badge-soft badge-info badge-xs">
@@ -517,7 +525,7 @@ async function handleRevealExport(): Promise<void> {
                     </span>
                     <span
                       v-if="!row.speechProtected && !row.endClickTrimmed && !row.hasJlCut"
-                      class="text-xs text-base-content/50"
+                      class="text-xs text-base-content/70"
                     >
                       –
                     </span>
@@ -532,9 +540,9 @@ async function handleRevealExport(): Promise<void> {
           <div class="card-body items-center gap-3 py-12 text-center">
             <h3 class="text-base font-semibold">Noch keine exportierbaren Clips vorhanden</h3>
             <p class="max-w-md text-sm text-base-content/70">
-              Importieren Sie zuerst Medienordner oder eine DaVinci-Resolve-Timeline (FCPXML) im Tab
-              „1. Projekt &amp; Import“ oder berechnen Sie einen Schnittplan. Danach erscheinen hier
-              alle übernommenen Clips mit In/Out-Punkten, Dauer und Pegel-Hinweisen.
+              Importieren Sie zuerst Medienordner oder eine DaVinci-Resolve-Timeline (FCPXML) im
+              Schritt „1. Projekt &amp; Import“ oder berechnen Sie einen Schnittplan. Danach
+              erscheinen hier alle übernommenen Clips mit In/Out-Punkten, Dauer und Pegel-Hinweisen.
             </p>
             <div class="card-actions pt-2">
               <button
